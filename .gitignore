@@ -1,6 +1,7 @@
 # Keep the repository limited to the application and its public assets.
 /*
 !/.gitignore
+!/README.md
 !/AGENTS.md
 !/*.py
 !/*.cmd
