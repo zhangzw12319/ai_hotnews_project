@@ -1,0 +1,59 @@
+.timeline-layout {
+  display: grid;
+  grid-template-columns: minmax(0,1fr) clamp(315px,31%,400px);
+  gap: clamp(18px,2.3vw,36px);
+  align-items: start;
+}
+.timeline-entries, .timeline-side {min-width:0}
+.archive-results, .calendar-top, .archive-months-head, .archive-month-row,
+.calendar-month-nav, #archive-toggle {display:flex; align-items:center; justify-content:space-between; gap:8px}
+.archive-results {margin-bottom:12px; min-height:26px; color:var(--muted); font-size:14px}
+.archive-clear {border-bottom:1px solid currentColor; color:var(--accent); font-size:13px; padding:2px 0}
+#archive-tools {display:grid; gap:14px}
+#archive-toggle {display:none}
+.calendar-card, .archive-months {border:1px solid var(--line); border-radius:9px; overflow:hidden}
+.calendar-card {background:#f4f4ed}
+.calendar-top {padding:13px 15px; border-bottom:1px solid var(--line)}
+.calendar-top h2, .archive-months h2 {font:700 17px/1.4 var(--serif)}
+.calendar-top>span, .archive-month-row span:last-child {font-size:13px; color:var(--muted)}
+.calendar-body {display:grid; grid-template-columns:minmax(78px,.8fr) minmax(0,2fr)}
+.calendar-stamp {display:flex; flex-direction:column; align-items:center; justify-content:center; gap:2px; padding:8px 4px; text-align:center; border-right:1px solid var(--line)}
+.calendar-stamp small, .calendar-stamp span {font-size:12px; color:var(--muted)}
+.calendar-stamp strong {font:700 clamp(34px,3vw,51px)/1.2 var(--serif); letter-spacing:-2px; margin:5px 0 7px}
+.calendar-sheet {padding:8px 6px 12px}
+.calendar-month-nav {gap:0; margin-bottom:7px}
+.calendar-month-nav b {font-size:13px}
+.calendar-month-nav button {text-align:center; border-radius:4px; font:22px/26px var(--serif); width:27px; padding:0}
+.calendar-month-nav button:hover {background:#e5e7d9}
+.calendar-week, .calendar-grid {display:grid; grid-template-columns:repeat(7,minmax(0,1fr)); align-items:center; text-align:center}
+.calendar-week {font-size:12px; color:var(--muted); margin-bottom:4px}
+.calendar-day {justify-self:center; text-align:center; border-radius:4px; padding:0; position:relative; width:100%; max-width:31px; height:29px; color:var(--muted); font-size:13px; font-variant-numeric:tabular-nums}
+.calendar-day.has-entries {font-weight:700; color:var(--ink)}
+.calendar-day.has-entries::after {content:""; position:absolute; bottom:2px; left:calc(50% - 2px); width:4px; height:4px; border-radius:50%; background:var(--accent)}
+.calendar-day:hover {background:#e5e7d9}
+.calendar-day[aria-current="date"] {text-decoration:underline; text-underline-offset:2px}
+.calendar-day[aria-pressed="true"] {background:#394638; color:white}
+.calendar-day[aria-pressed="true"]::after {background:white}
+.archive-months {background:#fffefa; padding:14px}
+.archive-months-head {margin-bottom:10px}
+.archive-months select {font:inherit; font-size:13px; color:var(--ink); background:var(--paper); border:1px solid var(--line); border-radius:4px; padding:3px 5px}
+.archive-month-row {width:100%; padding:8px; border-radius:4px; font-size:14px}
+.archive-month-row:hover, .archive-month-row[aria-pressed="true"] {background:#f0f1e8}
+.archive-month-row[aria-pressed="true"] {color:#394638; font-weight:650}
+.archive-months p {margin:14px 0 0; color:var(--muted); font-size:14px}
+@media(max-width:1020px) {
+  .timeline-layout {display:flex; flex-direction:column; gap:15px}
+  .timeline-side {order:-1; width:100%}
+  .timeline-entries {width:100%}
+  #archive-toggle {display:flex; justify-content:flex-start; padding:8px 12px; width:100%; border:1px solid var(--line); border-radius:6px; background:#f4f4ed; font-weight:600; font-size:14px}
+  #archive-toggle span {margin-left:auto; font-weight:500}
+  #archive-tools {display:none}
+  #archive-tools.expanded {display:grid; grid-template-columns:1fr 1fr; align-items:start; margin-top:10px}
+}
+@media(max-width:680px) {
+  #archive-tools.expanded {grid-template-columns:1fr}
+  .calendar-sheet {padding:10px 8px}
+  .calendar-day {height:32px; max-width:36px}
+  .calendar-stamp strong {font-size:43px}
+}
+

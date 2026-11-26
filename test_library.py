@@ -2,6 +2,7 @@
 import base64
 import tempfile
 import unittest
+import uuid
 import zipfile
 from pathlib import Path
 
@@ -53,6 +54,46 @@ class LibraryIntegrationTests(unittest.TestCase):
         atomic_text(md, md.read_text("utf8").replace("最初的备注", "Obsidian 外部编辑"))
         self.catalog.sync()
         self.assertEqual(self.catalog.list({"q": "Obsidian 外部编辑"})["total"], 1)
+
+    def test_calendar_counts_match_filtered_pages_across_years(self):
+        dates = ["2024-02-29T23:58:00-07:00", "2024-02-29T00:01:00+08:00",
+                 "2024-03-01T00:01:00+08:00", "2025-01-01T00:01:00+08:00"]
+        for created in dates:
+            ident = uuid.uuid4().hex
+            self.notes.insert({"id": ident, "title": "测试分享", "url": "", "note": "",
+                               "source": "项目网页", "type": "朋友圈分享", "created": created}, [])
+            self.catalog.update(ident)
+        filters = {"source": "项目网页", "type": "朋友圈分享", "q": "测试分享"}
+        archive = self.catalog.archive(filters)
+        self.assertEqual(archive["months"], [{"month": "2025-01", "count": 1},
+                                             {"month": "2024-03", "count": 1},
+                                             {"month": "2024-02", "count": 2}])
+        for row in archive["days"]:
+            selected = self.catalog.list({**filters, "day": row["day"], "pageSize": "1"})
+            self.assertEqual(selected["total"], row["count"])
+            self.assertTrue(selected["items"][0]["created"].startswith(row["day"]))
+        self.assertEqual(self.catalog.list({**filters, "year": "2024"})["total"], 3)
+        self.assertEqual(self.catalog.list({**filters, "month": "2024-02"})["total"], 2)
+        self.assertEqual(self.catalog.list({**filters, "day": "2024-03-02"})["total"], 0)
+        with self.assertRaises(ValueError):
+            self.catalog.list({"day": "2025-02-29"})
+
+    def test_explicit_source_and_kind_survive_editing_and_automatic_classification(self):
+        ident = self.notes.create({"url": "https://arxiv.org/abs/1706.03762",
+                                   "type": "朋友圈分享", "source": "读书小组"})
+        before = self.notes.detail(ident)
+        self.assertEqual((before["type"], before["source"]), ("朋友圈分享", "读书小组"))
+        self.notes.edit(ident, {"url": "https://example.com/project", "revision": before["revision"]})
+        self.catalog.update(ident)
+        self.assertEqual(self.catalog.list({"source": "读书小组", "type": "朋友圈分享"})["total"], 1)
+        self.assertIn("读书小组", self.catalog.stats()["sources"])
+        automatic = self.notes.create({"url": "https://x.com/example/status/123"})
+        self.assertEqual(self.notes.detail(automatic)["type"], "X观点")
+        for url, source in [("https://zhuanlan.zhihu.com/p/1", "知乎"),
+                            ("https://mp.weixin.qq.com/s/1", "微信公众号"),
+                            ("https://xhslink.com/a/1", "小红书")]:
+            with self.subTest(source=source):
+                self.assertEqual(self.notes.detail(self.notes.create({"url": url}))["source"], source)
 
     def test_backup_recovers_active_files_and_preserves_legacy_archive(self):
         ident = self.capture("备份验证")

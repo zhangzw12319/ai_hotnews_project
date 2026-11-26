@@ -6,6 +6,7 @@ import sqlite3
 import threading
 import uuid
 from contextlib import contextmanager
+from datetime import date
 from pathlib import Path
 
 
@@ -33,6 +34,7 @@ CREATE TABLE IF NOT EXISTS catalog_state (id INTEGER PRIMARY KEY CHECK (id = 1),
 CREATE INDEX IF NOT EXISTS recent_entries ON entry(created DESC, id DESC);
 CREATE INDEX IF NOT EXISTS starred_entries ON entry(starred, created DESC, id DESC);
 CREATE INDEX IF NOT EXISTS typed_entries ON entry(kind, created DESC, id DESC);
+CREATE INDEX IF NOT EXISTS sourced_entries ON entry(json_extract(card, '$.source'), created DESC);
 CREATE INDEX IF NOT EXISTS tagged_entries ON tag(name, entry_id);
 """
 
@@ -189,15 +191,11 @@ class Catalog:
                 db.execute("DELETE FROM entry WHERE id=?", (identifier,))
                 self._advance(db)
 
-    def list(self, params):
+    @staticmethod
+    def _filters(params):
         scope = params.get("scope", "active")
         if scope not in {"active", "stars"}:
             raise ValueError("无效的收藏范围")
-        try:
-            page = max(1, int(params.get("page", 1)))
-            size = min(100, max(1, int(params.get("pageSize", 30))))
-        except (TypeError, ValueError):
-            raise ValueError("页码和每页条数需要使用整数") from None
         conditions = []
         args = []
         if scope == "stars":
@@ -208,10 +206,51 @@ class Catalog:
         if params.get("topic"):
             conditions.append("id IN (SELECT entry_id FROM tag WHERE name = ?)")
             args.append(params["topic"])
+        if params.get("source"):
+            conditions.append("json_extract(card, '$.source') = ?")
+            args.append(params["source"])
+        for key, suffix in (("year", "-01-01"), ("month", "-01"), ("day", "")):
+            prefix = params.get(key)
+            if not prefix:
+                continue
+            normalized = prefix + suffix
+            try:
+                valid = date.fromisoformat(normalized).isoformat() == normalized
+            except ValueError:
+                valid = False
+            if not valid:
+                raise ValueError("收藏日期格式无效")
+            # ISO prefixes use the saved calendar date, retaining the note's local timezone.
+            conditions.append("created >= ? AND created < ?")
+            args.extend([prefix, prefix + "\uffff"])
         if params.get("q", "").strip():
             conditions.append("instr(search_text, ?) > 0")
             args.append(params["q"].strip().casefold())
-        where = " WHERE " + " AND ".join(conditions) if conditions else ""
+        return (" WHERE " + " AND ".join(conditions) if conditions else ""), args
+
+    def archive(self, params):
+        where, args = self._filters(params)
+        with self._connection() as db:
+            rows = db.execute("SELECT substr(created, 1, 10) AS day, COUNT(*) AS count FROM entry"
+                              + where + " GROUP BY day ORDER BY day DESC", args)
+            days, months = [], {}
+            for row in rows:
+                try:
+                    day = date.fromisoformat(row["day"]).isoformat()
+                except (ValueError, TypeError):
+                    continue
+                days.append({"day": day, "count": row["count"]})
+                month = day[:7]
+                months[month] = months.get(month, 0) + row["count"]
+        return {"days": days, "months": [{"month": m, "count": n} for m, n in months.items()]}
+
+    def list(self, params):
+        where, args = self._filters(params)
+        try:
+            page = max(1, int(params.get("page", 1)))
+            size = min(100, max(1, int(params.get("pageSize", 30))))
+        except (TypeError, ValueError):
+            raise ValueError("页码和每页条数需要使用整数") from None
         with self._connection() as db:
             db.execute("BEGIN")
             total = db.execute("SELECT COUNT(*) FROM entry" + where, args).fetchone()[0]
@@ -225,6 +264,8 @@ class Catalog:
             db.execute("BEGIN")
             total = db.execute("SELECT COUNT(*) FROM entry").fetchone()[0]
             types = [row[0] for row in db.execute("SELECT DISTINCT kind FROM entry ORDER BY kind")]
+            sources = [row[0] for row in db.execute("SELECT DISTINCT json_extract(card, '$.source') AS source "
+                                                     "FROM entry WHERE source <> '' ORDER BY source")]
             topics = [dict(row) for row in db.execute("""
                 SELECT name, count, title AS latestTitle FROM (
                     SELECT t.name, e.title, COUNT(*) OVER (PARTITION BY t.name) AS count,
@@ -234,5 +275,5 @@ class Catalog:
             featured = [_card(row) for row in db.execute("""SELECT card, starred FROM entry
                 WHERE featured=1 ORDER BY created DESC, id DESC LIMIT 3""")]
             revision = db.execute("SELECT version FROM catalog_state WHERE id=1").fetchone()[0]
-            return {"total": total, "types": types, "topics": topics, "featured": featured,
+            return {"total": total, "types": types, "sources": sources, "topics": topics, "featured": featured,
                     "revision": revision}

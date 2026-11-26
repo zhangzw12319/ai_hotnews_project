@@ -14,18 +14,23 @@ const paths = {
  chart:'<path d="M4 20V4m0 16h17M8 16v-4m5 4V8m5 8V5"/>',chev:'<path d="m9 6 6 6-6 6"/>'
 };
 paths.archive = '<rect x="3" y="4" width="18" height="5" rx="1"/><path d="M5 9v11h14V9M10 13h4"/>';
+paths.journal = '<path d="M6 3h12a1 1 0 0 1 1 1v16H7a2 2 0 0 1-2-2V5a2 2 0 0 1 1-2zM5 17h14M9 7h6m-6 4h4"/>';
 const $ = s=>document.querySelector(s);
 const esc = value=>String(value??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const icon = name=>`<svg viewBox="0 0 24 24" aria-hidden="true" class="ic">${paths[name]||''}</svg>`;
 document.querySelectorAll('[data-icon]').forEach(el=>{el.innerHTML=icon(el.dataset.icon)});
 
-const labels = {overview:'今日概览', timeline:'收藏时间线', topics:'主题索引', stars:'已标星', backups:'备份与恢复'};
+const labels = {overview:'今日概览', timeline:'收藏时间线', topics:'主题索引', stars:'已标星', backups:'备份与恢复', releases:'更新日志'};
 const form = $('#add-form');
 const editor = $('#add-dialog');
 const detail = $('#detail-dialog');
 const search = $('#search');
 const fileInput = $('#entry-files');
 const fileHint = '支持 JPG、PNG、WebP 和 PDF';
+const primaryTypes = ['文章','视频','论文','项目','朋友圈分享','X观点'];
+const suggestedSources = ['小红书','微信公众号','知乎','知识星球','项目网页','公司博客','个人博客','微信朋友圈','X','arXiv','GitHub','哔哩哔哩'];
+let sourceFilter = '';
+const timeline = new TimelineArchive();
 const isLocal = ['localhost', '127.0.0.1', '[::1]'].includes(location.hostname);
 let stats = {total:0, topics:[], types:[], featured:[]};
 let listing = {items:[], total:0, page:1, pageSize:30};
@@ -76,27 +81,39 @@ async function request(path, method = 'GET', body) {
   setConnection(true);
   return data;
 }
-function listURL() {
-  const params = new URLSearchParams({page:String(page), pageSize:isOverview() ? '5' : '30'});
+function filterParams() {
+  const params = new URLSearchParams();
   params.set('scope', view === 'stars' && !query ? 'stars' : 'active');
   if (kind) params.set('type', kind);
+  if (sourceFilter) params.set('source', sourceFilter);
   if (query) params.set('q', query);
   else if (topic) params.set('topic', topic);
+  return params;
+}
+function listURL() {
+  const params = filterParams();
+  params.set('page', String(page));
+  params.set('pageSize', isOverview() ? '5' : '30');
+  if (view === 'timeline') timeline.applyPeriod(params);
   return '/api/items?' + params;
 }
 async function refresh(includeStats = true) {
   const seq = ++loadingSequence;
   try {
-    const needsList = view !== 'backups' && !isTopics();
-    const [nextStats, nextList, nextBackups] = await Promise.all([
+    const needsList = !['backups','releases'].includes(view) && !isTopics();
+    const archiveURL = '/api/archive?' + filterParams();
+    const needsArchive = view === 'timeline' && (includeStats || timeline.calendarKey !== archiveURL);
+    const [nextStats, nextList, nextBackups, nextArchive] = await Promise.all([
       includeStats ? request('/api/stats') : null,
       needsList ? request(listURL()) : null,
       view === 'backups' && isLocal ? request('/api/backups') : null,
+      needsArchive ? request(archiveURL) : null,
     ]);
     if (seq !== loadingSequence) return;
     pageError = '';
     if (nextStats) stats = nextStats;
     if (nextBackups) backups = nextBackups.backups;
+    if (nextArchive) timeline.setCounts(nextArchive, archiveURL);
     if (nextList) {
       listing = nextList;
       const last = Math.max(1, Math.ceil(nextList.total / nextList.pageSize));
@@ -110,6 +127,13 @@ async function refresh(includeStats = true) {
   render();
 }
 function go(nextView, nextTopic = '') {
+  if (nextView === 'releases' || location.hash === '#releases') {
+    const url = new URL(location.href);
+    url.hash = nextView === 'releases' ? 'releases' : '';
+    history.replaceState(null, '', url);
+  }
+  sourceFilter = '';
+  timeline.reset();
   view = nextView; topic = nextTopic; kind = ''; page = 1;
   clearTimeout(searchTimer);
   query = ''; search.value = '';
@@ -117,6 +141,7 @@ function go(nextView, nextTopic = '') {
   return refresh();
 }
 async function checkVersion() {
+  if (view === 'releases') return;
   if (document.hidden || editor.open || detail.open || backupBusy) return;
   try {
     const version = await request('/api/version');
@@ -158,8 +183,10 @@ function feed(items) {
   }).join('');
 }
 function filters() {
-  const types = ['',...new Set([...(stats.types || []),...(listing.items || []).map(i=>i.type)].filter(Boolean))];
-  return `<div class="filter-row" aria-label="按内容类型筛选">${types.map(t=>`<button class="${t===kind?'on':''}" data-kind="${esc(t)}" aria-pressed="${t===kind}">${esc(t||'全部')}</button>`).join('')}</div>`;
+  const types = ['',...new Set([...primaryTypes,...(stats.types || []),kind].filter(Boolean))];
+  const sources = [...new Set([...(stats.sources || []),sourceFilter].filter(Boolean))];
+  return `<div class="filter-row" aria-label="按内容类型筛选">${types.map(t=>`<button class="${t===kind?'on':''}" data-kind="${esc(t)}" aria-pressed="${t===kind}">${esc(t||'全部')}</button>`).join('')}
+    <select class="source-filter" aria-label="筛选来源"><option value="">全部来源</option>${sources.map(s=>`<option value="${esc(s)}" ${s===sourceFilter?'selected':''}>${esc(s)}</option>`).join('')}</select></div>`;
 }
 function pager() {
   const {total,pageSize} = listing;
@@ -192,6 +219,19 @@ function backupPage() {
     <div class="backup-actions"><button class="secondary" data-maint="verify" data-name="${esc(b.name)}" ${disabled}>验证恢复</button>
     <button class="secondary" data-maint="restore" data-name="${esc(b.name)}" ${disabled}>恢复到新目录</button></div></article>`).join('')||'<p class="empty">尚未创建备份。</p>'}`;
 }
+function releasePage() {
+  const releases = [...SHIWEN_RELEASES].sort((a, b) =>
+    b.date.localeCompare(a.date) || b.version.localeCompare(a.version, 'en', {numeric:true}));
+  return `<section class="release-archive" aria-label="版本归档">${releases.map((release, index) => {
+    const changes = release.changes.map(([label, text]) =>
+      `<div><dt>${esc(label)}</dt><dd>${esc(text)}</dd></div>`).join('');
+    const date = dateLabel(release.date + 'T12:00:00', {year:'numeric', month:'long', day:'numeric'});
+    return `<details class="release"${index === 0 ? ' open' : ''}>
+      <summary><span class="release-meta"><span class="release-version">${esc(release.version)}</span>
+      <time datetime="${esc(release.date)}">${esc(date)}</time></span><span class="release-title">${esc(release.title)}</span>${icon('chev')}</summary>
+      <dl class="release-changes">${changes}</dl></details>`;
+  }).join('')}</section>`;
+}
 function render() {
   const title = heading();
   $('#crumb-label').textContent = title;
@@ -201,13 +241,19 @@ function render() {
   });
   const date = dateLabel(Date.now(), {year:'numeric',month:'long',day:'numeric',weekday:'long'});
   let body;
+  if (view === 'releases') {
+    $('#main').innerHTML = `<div class="page-title"><h1>${esc(title)}</h1><div class="archive-count">共 <strong>${SHIWEN_RELEASES.length}</strong> 个版本</div></div>` + releasePage();
+    return;
+  }
   if (pageError) body = `<p class="empty" role="alert">${esc(pageError)}</p><button class="secondary" data-reload>重新加载</button>`;
   else if (view === 'backups') body = backupPage();
   else if (isOverview()) body = overview();
   else if (isTopics()) body = `<section class="topic-list">${stats.topics.map(t=>`<button class="topic-tile" data-topic="${esc(t.name)}"><b>${esc(t.name)}</b><small>${formatNumber(t.count)} 条收藏</small><span>${esc(t.latestTitle)}</span></button>`).join('')||'<p class="empty">还没有主题标签。</p>'}</section>`;
   else {
     const topicsLink = topic && !query ? '<div class="result-top"><button class="secondary" data-nav="topics">全部主题</button></div>' : '';
-    body = topicsLink + filters() + feed(listing.items) + pager();
+    const results = feed(listing.items) + pager();
+    body = topicsLink + filters() + (view === 'timeline'
+      ? timeline.render(results, listing.total, icon('calendar')) : results);
   }
   $('#main').innerHTML = `<div class="page-title"><div><h1>${esc(title)}</h1><div class="date-label">${icon('calendar')}${esc(date)}</div></div>
     ${view === 'backups' ? '' : `<div class="archive-count">共 <strong>${formatNumber(stats.total)}</strong> 条收藏</div>`}</div>` + body;
@@ -244,6 +290,12 @@ function showEditor(item = null) {
   $('#editor-help').textContent = item ? '修改内容后保存。新增附件将与已有附件一并保留。' : '链接、文字或附件，填一项即可保存。';
   field('url').value = item?.url || '';
   field('title').value = item?.title || '';
+  const types = [...new Set([...primaryTypes,...(stats.types || []),item?.type].filter(Boolean))];
+  field('type').innerHTML = '<option value="">自动识别</option>' + types.map(t=>`<option value="${esc(t)}">${esc(t)}</option>`).join('');
+  field('type').value = item?.type || '';
+  $('#source-suggestions').innerHTML = [...new Set([...suggestedSources,...(stats.sources || [])])]
+    .map(s=>`<option value="${esc(s)}"></option>`).join('');
+  field('source').value = item?.source || '';
   field('note').value = item?.note || '';
   field('summary').value = item?.summary || '';
   field('tags').value = (item?.tags || []).join('，');
@@ -270,6 +322,25 @@ async function maintain(action, name) {
   finally { backupBusy = false; await refresh(); }
 }
 async function clickButton(b) {
+  if (b.hasAttribute('data-archive-toggle')) {
+    timeline.expanded = !timeline.expanded;
+    render();
+    $('#archive-toggle')?.focus({preventScroll:true});
+    return;
+  }
+  if (b.hasAttribute('data-month-offset')) {
+    timeline.setMonthOffset(Number(b.dataset.monthOffset));
+    render();
+    document.getElementById(b.id)?.focus({preventScroll:true});
+    return;
+  }
+  if (b.hasAttribute('data-period')) {
+    timeline.select(b.dataset.period);
+    page = 1;
+    await refresh(false);
+    document.getElementById(b.id)?.focus({preventScroll:true});
+    return;
+  }
   if (b.hasAttribute('data-add')) return showEditor();
   if (b.hasAttribute('data-close')) return b.closest('dialog')?.close();
   if (b.dataset.view || b.dataset.nav) return go(b.dataset.view || b.dataset.nav);
@@ -303,11 +374,26 @@ document.addEventListener('click', async event=>{
   const rect = d.getBoundingClientRect();
   if (e.clientX<rect.left || e.clientX>rect.right || e.clientY<rect.top || e.clientY>rect.bottom) d.close();
 }));
+$('#main').addEventListener('change', event=>{
+  if (event.target.id === 'archive-year') {
+    timeline.select(event.target.value);
+    page = 1;
+    refresh(false).then(()=>$('#archive-year')?.focus({preventScroll:true}));
+    return;
+  }
+  if (!event.target.matches('.source-filter')) return;
+  sourceFilter = event.target.value;
+  page = 1;
+  refresh(false);
+});
 search.oninput = () => {
   clearTimeout(searchTimer);
   loadingSequence++;
-  query = search.value.trim(); page = 1; kind = '';
-  if (view === 'backups' && query) view = 'timeline';
+  query = search.value.trim(); page = 1;
+  if (['backups', 'releases'].includes(view) && query) {
+    view = 'timeline';
+    if (location.hash === '#releases') history.replaceState(null, '', location.pathname + location.search);
+  }
   searchTimer = setTimeout(()=>refresh(false),160);
 };
 document.addEventListener('keydown', e=>{
@@ -337,7 +423,7 @@ form.onsubmit = async event=>{
   save.disabled = true; save.textContent = '保存中…';
   for (const close of editor.querySelectorAll('[data-close]')) close.disabled = true;
   try {
-    const payload = {title,url,note,summary,tags,files:await Promise.all(files.map(readUpload))};
+    const payload = {title,url,note,summary,tags,type:field('type').value,source:field('source').value.trim(),files:await Promise.all(files.map(readUpload))};
     if (item) payload.revision = item.revision;
     const result = await request(item ? pathFor(item.id) : '/api/items', item ? 'PUT' : 'POST', payload);
     editor.close();
@@ -352,6 +438,11 @@ form.onsubmit = async event=>{
   }
 };
 editor.addEventListener('cancel',e=>{if ($('#save-entry').disabled) e.preventDefault();});
+if (location.hash === '#releases') view = 'releases';
+window.addEventListener('hashchange', () => {
+  if (location.hash === '#releases') go('releases');
+  else if (view === 'releases') go('overview');
+});
 refresh();
 window.addEventListener('focus', checkVersion);
 setInterval(checkVersion, 6000);

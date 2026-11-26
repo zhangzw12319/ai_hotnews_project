@@ -100,6 +100,8 @@ class Handler(BaseHTTPRequestHandler):
         elif self.command == "GET":
             if path == "/api/items":
                 result = app.catalog.list(params)
+            elif path == "/api/archive":
+                result = app.catalog.archive(params)
             elif path == "/api/stats":
                 result = app.catalog.stats()
             elif path == "/api/version":

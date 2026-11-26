@@ -23,18 +23,30 @@ class BadRequest(ValueError):
 
 
 def source_info(url):
-    domain = (urlsplit(url).hostname or "").lower()
+    address = urlsplit(url)
+    domain = (address.hostname or "").lower()
+    path = address.path.lower().rstrip("/")
     platforms = [
         ("arxiv.org", "arXiv", "论文"),
         ("bilibili.com", "哔哩哔哩", "视频"), ("b23.tv", "哔哩哔哩", "视频"),
-        ("xiaohongshu.com", "小红书", "动态"), ("xhslink.com", "小红书", "动态"),
-        ("x.com", "X", "动态"), ("twitter.com", "X", "动态"),
-        ("mp.weixin.qq.com", "微信公众号", "文章"), ("zsxq.com", "知识星球", "动态"),
+        ("xiaohongshu.com", "小红书", "文章"), ("xhslink.com", "小红书", "文章"),
+        ("x.com", "X", "X观点"), ("twitter.com", "X", "X观点"),
+        ("mp.weixin.qq.com", "微信公众号", "文章"), ("zsxq.com", "知识星球", "文章"),
+        ("zhihu.com", "知乎", "文章"), ("huggingface.co", "Hugging Face", "项目"),
         ("github.com", "GitHub", "项目"),
     ]
     for host, source, kind in platforms:
         if domain == host or domain.endswith("." + host):
             return source, kind
+    if domain in {"openai.com", "www.anthropic.com", "anthropic.com", "deepmind.google"} and path.startswith(
+            ("/blog/", "/research/", "/engineering/", "/index/", "/news/")):
+        return "公司博客", "文章"
+    if domain == "blog.google":
+        return "公司博客", "文章"
+    if domain in {"karpathy.github.io", "lilianweng.github.io"}:
+        return "个人博客", "文章"
+    if domain and ("/projects/" in path or "/project/" in path):
+        return "项目网页", "项目"
     return (domain.removeprefix("www.") or "我的摘录"), "文章"
 
 
@@ -177,9 +189,21 @@ def validated(payload, existing=None):
         raise BadRequest("本次上传的附件总大小不能超过 16 MB")
     if not (title or url or note or summary or files or (existing and existing["files"])):
         raise BadRequest("请添加链接、文字或附件")
-    source, kind = source_info(url)
-    if existing and existing["url"] == url:
-        source, kind = existing["source"], existing["type"]
+    auto_source, auto_kind = source_info(url)
+    previous_defaults = dict(zip(("source", "type"), source_info(existing["url"]))) if existing else {}
+
+    def classification(field, inferred, limit):
+        if field not in payload and existing:
+            if existing["url"] == url or existing[field] != previous_defaults[field]:
+                return existing[field]
+            return inferred
+        value = text_field(payload, field, limit)
+        if any(char in value for char in "\r\n\t"):
+            raise BadRequest("来源和类型应分别填写在一行")
+        return value or inferred
+
+    source = classification("source", auto_source, 240)
+    kind = classification("type", auto_kind, 100)
     title = title or (note.splitlines()[0][:60] if note else "") or (files[0][0] if files else source)
     return {"title": title, "url": url, "note": note, "summary": summary or note[:180],
             "tags": tags, "source": source, "type": kind}, files
