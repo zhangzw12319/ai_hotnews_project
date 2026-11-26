@@ -1,0 +1,359 @@
+(function mainApp(){
+'use strict';
+const paths = {
+ layout:'<rect x="3" y="3" width="7" height="7" rx="1.5"/><rect x="14" y="3" width="7" height="7" rx="1.5"/><rect x="3" y="14" width="7" height="7" rx="1.5"/><rect x="14" y="14" width="7" height="7" rx="1.5"/>',
+ time:'<circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/>',topics:'<rect x="3" y="3" width="7" height="7" rx="1"/><rect x="14" y="3" width="7" height="7" rx="1"/><rect x="3" y="14" width="7" height="7" rx="1"/><path d="M14 17.5h7m-3.5-3.5v7"/>',
+ star:'<path d="m12 3 2.7 5.6 6.2.9-4.5 4.4 1.1 6.2-5.5-2.9-5.5 2.9 1.1-6.2L3 9.5l6.2-.9Z"/>',
+ panel:'<rect x="3" y="4" width="18" height="16" rx="2"/><path d="M9 4v16"/>',
+ layers:'<path d="m3 8 9-5 9 5-9 5zM3 12l9 5 9-5M3 16l9 5 9-5"/>',
+ search:'<circle cx="10.5" cy="10.5" r="6.5"/><path d="m16 16 5 5"/>',plus:'<path d="M12 5v14M5 12h14"/>',x:'<path d="m6 6 12 12M18 6 6 18"/>',
+ attach:'<path d="m8 13 6-6a3 3 0 0 1 4 4l-8 8a5 5 0 0 1-7-7l8-8"/>',
+ calendar:'<rect x="3" y="5" width="18" height="16" rx="2"/><path d="M7 3v4m10-4v4M3 10h18"/>',
+ sparkle:'<path d="m10 3 2.1 6.1L18 11.5l-5.9 2.3L10 20l-2.3-6.2L2 11.5l5.7-2.4zM19 3v5m-2.5-2.5h5"/>',
+ lines:'<path d="M8 6h13M8 12h13M8 18h13"/><circle cx="3" cy="6" r=".7"/><circle cx="3" cy="12" r=".7"/><circle cx="3" cy="18" r=".7"/>',
+ chart:'<path d="M4 20V4m0 16h17M8 16v-4m5 4V8m5 8V5"/>',chev:'<path d="m9 6 6 6-6 6"/>'
+};
+paths.archive = '<rect x="3" y="4" width="18" height="5" rx="1"/><path d="M5 9v11h14V9M10 13h4"/>';
+const $ = s=>document.querySelector(s);
+const esc = value=>String(value??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const icon = name=>`<svg viewBox="0 0 24 24" aria-hidden="true" class="ic">${paths[name]||''}</svg>`;
+document.querySelectorAll('[data-icon]').forEach(el=>{el.innerHTML=icon(el.dataset.icon)});
+
+const labels = {overview:'今日概览', timeline:'收藏时间线', topics:'主题索引', stars:'已标星', backups:'备份与恢复'};
+const form = $('#add-form');
+const editor = $('#add-dialog');
+const detail = $('#detail-dialog');
+const search = $('#search');
+const fileInput = $('#entry-files');
+const fileHint = '支持 JPG、PNG、WebP 和 PDF';
+const isLocal = ['localhost', '127.0.0.1', '[::1]'].includes(location.hostname);
+let stats = {total:0, topics:[], types:[], featured:[]};
+let listing = {items:[], total:0, page:1, pageSize:30};
+let view = 'overview', topic = '', kind = '', query = '', page = 1;
+let editing = null, opened = null, pageError = '', backupNote = '', backupBusy = false;
+let backups = [], detailSequence = 0, loadingSequence = 0, toastTimer, searchTimer;
+const formatNumber = n => Number(n).toLocaleString('zh-CN');
+const pathFor = id => '/api/items/' + encodeURIComponent(id);
+const field = id => $('#entry-' + id);
+const heading = () => query ? '搜索结果' : (topic || labels[view]);
+const isOverview = () => view === 'overview' && !query;
+const isTopics = () => view === 'topics' && !topic && !query;
+function safeLink(value) {
+  try {
+    const url = new URL(value);
+    return ['http:', 'https:'].includes(url.protocol) ? url.href : '';
+  } catch { return ''; }
+}
+function dateLabel(value, options = {}) {
+  const date = new Date(value);
+  return Number.isNaN(date.getTime()) ? '' : date.toLocaleDateString('zh-CN', options);
+}
+function toast(message) {
+  $('#toast').textContent = message;
+  $('#toast').hidden = false;
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => { $('#toast').hidden = true; }, 3200);
+}
+function setConnection(online) {
+  $('#connection').textContent = online ? '本机已连接' : '本机服务未连接';
+  $('#connection').classList.toggle('connected', online);
+}
+async function request(path, method = 'GET', body) {
+  const options = {method, cache:'no-store'};
+  if (body !== undefined) {
+    options.headers = {'Content-Type':'application/json'};
+    options.body = JSON.stringify(body);
+  }
+  let res;
+  try { res = await fetch(path, options); }
+  catch { setConnection(false); throw Error('无法连接本机服务，请检查电脑是否在线。'); }
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) {
+    const error = Error(data.error || `请求失败（${res.status}）`);
+    error.status = res.status;
+    throw error;
+  }
+  setConnection(true);
+  return data;
+}
+function listURL() {
+  const params = new URLSearchParams({page:String(page), pageSize:isOverview() ? '5' : '30'});
+  params.set('scope', view === 'stars' && !query ? 'stars' : 'active');
+  if (kind) params.set('type', kind);
+  if (query) params.set('q', query);
+  else if (topic) params.set('topic', topic);
+  return '/api/items?' + params;
+}
+async function refresh(includeStats = true) {
+  const seq = ++loadingSequence;
+  try {
+    const needsList = view !== 'backups' && !isTopics();
+    const [nextStats, nextList, nextBackups] = await Promise.all([
+      includeStats ? request('/api/stats') : null,
+      needsList ? request(listURL()) : null,
+      view === 'backups' && isLocal ? request('/api/backups') : null,
+    ]);
+    if (seq !== loadingSequence) return;
+    pageError = '';
+    if (nextStats) stats = nextStats;
+    if (nextBackups) backups = nextBackups.backups;
+    if (nextList) {
+      listing = nextList;
+      const last = Math.max(1, Math.ceil(nextList.total / nextList.pageSize));
+      if (page > last) { page = last; return refresh(false); }
+      page = nextList.page;
+    }
+  } catch (error) {
+    if (seq !== loadingSequence) return;
+    pageError = error.message;
+  }
+  render();
+}
+function go(nextView, nextTopic = '') {
+  view = nextView; topic = nextTopic; kind = ''; page = 1;
+  clearTimeout(searchTimer);
+  query = ''; search.value = '';
+  window.scrollTo(0, 0);
+  return refresh();
+}
+async function checkVersion() {
+  if (document.hidden || editor.open || detail.open || backupBusy) return;
+  try {
+    const version = await request('/api/version');
+    if (version.revision !== stats.revision || pageError) await refresh();
+  } catch { /* The visible connection indicator updates inside request. */ }
+}
+function starButton(item) {
+  const action = item.starred ? '取消标星' : '标星';
+  return `<button type="button" class="icon-btn ${item.starred?'starred':''}" aria-label="${action}：${esc(item.title)}" aria-pressed="${Boolean(item.starred)}" data-star="${esc(item.id)}" data-next="${item.starred?'0':'1'}">${icon('star')}</button>`;
+}
+function badge(item) {
+  const text = /arxiv/i.test(item.source) ? 'aχ' : (item.source || '藏').slice(0,1);
+  return `<span class="source-mark ${item.type==='项目'?'v2':item.type==='文章'?'v3':''}">${esc(text)}</span>`;
+}
+function card(item) {
+  const id = esc(item.id);
+  return `<article class="feature"><button class="cover-btn" data-item="${id}" aria-label="查看${esc(item.title)}"><img class="cover" src="${esc(item.cover)}" alt=""></button>
+    <div class="feature-body"><div class="source-line">${badge(item)}${esc(item.source)}<span class="sep">/</span>${esc(item.type)}</div>
+    <h3><button data-item="${id}">${esc(item.title)}</button></h3><p class="feature-summary">${esc(item.summary)}</p>
+    <div class="feature-foot"><span class="tag">${esc(item.tags[0] || item.type)}</span>${starButton(item)}</div></div></article>`;
+}
+function row(item) {
+  const id = esc(item.id);
+  const meta = (item.tags || []).slice(0,2).map(t=>`<button class="tag" data-topic="${esc(t)}">${esc(t)}</button>`).join('');
+  return `<article class="feed-row"><time>${esc((item.created || '').slice(11,16))}</time><div class="item-content"><button class="feed-title" data-item="${id}">${esc(item.title)}</button>
+    <p class="feed-summary">${esc(item.summary || item.url || '已保存附件')}</p>
+    <div class="info-bits">${badge(item)}<span>${esc(item.source)}</span><span>·</span><span>${esc(item.type)}</span>${meta}</div></div>${starButton(item)}</article>`;
+}
+function feed(items) {
+  if (!items.length) {
+    return '<p class="empty">没有符合条件的收藏。</p>';
+  }
+  let previous = '';
+  return items.map(item=>{
+    const date = (item.created || '').slice(0,10);
+    const caption = date !== previous ? `<div class="row-date">${esc(dateLabel(date+'T12:00:00',{month:'long',day:'numeric',weekday:'long'}))}<span class="small-line"></span></div>` : '';
+    previous = date;
+    return caption + row(item);
+  }).join('');
+}
+function filters() {
+  const types = ['',...new Set([...(stats.types || []),...(listing.items || []).map(i=>i.type)].filter(Boolean))];
+  return `<div class="filter-row" aria-label="按内容类型筛选">${types.map(t=>`<button class="${t===kind?'on':''}" data-kind="${esc(t)}" aria-pressed="${t===kind}">${esc(t||'全部')}</button>`).join('')}</div>`;
+}
+function pager() {
+  const {total,pageSize} = listing;
+  const pages = Math.ceil(total/pageSize);
+  if (pages < 2) return '';
+  return `<nav class="pager" aria-label="分页"><button class="secondary" data-page="${page-1}" ${page===1?'disabled':''}>上一页</button>
+    <span>第 ${page} / ${pages} 页 · 共 ${formatNumber(total)} 条</span>
+    <button class="secondary" data-page="${page+1}" ${page===pages?'disabled':''}>下一页</button></nav>`;
+}
+function overview() {
+  const topics = stats.topics.slice(0,5);
+  const featured = stats.featured.filter(i=>i.cover);
+  const features = featured.length ? `<div class="section-heading"><div class="section-title">${icon('sparkle')}<h2>精选阅读</h2></div></div><section class="features" aria-label="精选阅读">${featured.map(card).join('')}</section>` : '';
+  return features + `<div class="columns"><section class="feed-panel"><div class="section-heading"><div class="section-title">${icon('lines')}<h2>最近收藏</h2></div>
+    <button class="link-btn" data-nav="timeline">查看全部 ${icon('chev')}</button></div>${filters()}${feed(listing.items)}</section>
+    <aside class="rail"><div class="section-heading"><h2>常看主题</h2>${icon('chart')}</div>${topics.map(t=>`<button class="rank" data-topic="${esc(t.name)}"><span>${esc(t.name)}</span><span>${formatNumber(t.count)}</span><span class="track"><i style="width:${Number(t.count)/Number(topics[0].count)*100}%"></i></span></button>`).join('') || '<p class="form-help">给收藏添加主题后会在这里显示。</p>'}</aside></div>`;
+}
+function sizeLabel(bytes) {
+  return bytes >= 1024*1024 ? `${(bytes/1024/1024).toFixed(1)} MB` : `${Math.ceil(bytes/1024)} KB`;
+}
+function backupPage() {
+  if (!isLocal) return `<p class="form-help">请在运行网站的电脑上打开 <code>http://127.0.0.1:${esc(location.port || '80')}</code>，管理备份与恢复。</p>`;
+  const disabled = backupBusy ? 'disabled' : '';
+  return `<div class="maintenance"><section><h2>资料备份</h2><p>将收藏和附件保存为本机 ZIP 文件。恢复副本会写入一个新目录。</p>
+    <button class="primary" data-maint="create" ${disabled}>创建备份</button></section>
+    <section><h2>SQLite 索引</h2><p>从本机资料重新生成索引，可用于核对或修复列表。</p>
+    <button class="secondary" data-maint="rebuild" ${disabled}>重建索引</button></section></div>
+    <div class="maintenance-result" role="status">${esc(backupNote)}</div>
+    <div class="section-heading"><h2>已有备份</h2></div>${backups.map(b=>`<article class="backup-row"><div><b>${esc(b.name)}</b><small>${sizeLabel(b.size)}</small></div>
+    <div class="backup-actions"><button class="secondary" data-maint="verify" data-name="${esc(b.name)}" ${disabled}>验证恢复</button>
+    <button class="secondary" data-maint="restore" data-name="${esc(b.name)}" ${disabled}>恢复到新目录</button></div></article>`).join('')||'<p class="empty">尚未创建备份。</p>'}`;
+}
+function render() {
+  const title = heading();
+  $('#crumb-label').textContent = title;
+  document.querySelectorAll('[data-view]').forEach(b=>{
+    if (b.dataset.view === view && !query) b.setAttribute('aria-current','page');
+    else b.removeAttribute('aria-current');
+  });
+  const date = dateLabel(Date.now(), {year:'numeric',month:'long',day:'numeric',weekday:'long'});
+  let body;
+  if (pageError) body = `<p class="empty" role="alert">${esc(pageError)}</p><button class="secondary" data-reload>重新加载</button>`;
+  else if (view === 'backups') body = backupPage();
+  else if (isOverview()) body = overview();
+  else if (isTopics()) body = `<section class="topic-list">${stats.topics.map(t=>`<button class="topic-tile" data-topic="${esc(t.name)}"><b>${esc(t.name)}</b><small>${formatNumber(t.count)} 条收藏</small><span>${esc(t.latestTitle)}</span></button>`).join('')||'<p class="empty">还没有主题标签。</p>'}</section>`;
+  else {
+    const topicsLink = topic && !query ? '<div class="result-top"><button class="secondary" data-nav="topics">全部主题</button></div>' : '';
+    body = topicsLink + filters() + feed(listing.items) + pager();
+  }
+  $('#main').innerHTML = `<div class="page-title"><div><h1>${esc(title)}</h1><div class="date-label">${icon('calendar')}${esc(date)}</div></div>
+    ${view === 'backups' ? '' : `<div class="archive-count">共 <strong>${formatNumber(stats.total)}</strong> 条收藏</div>`}</div>` + body;
+}
+function attachmentLink(file) {
+  if (!/^\/attachments\/[^\\]/.test(file.url || '')) return esc(file.name);
+  return `<a href="${esc(file.url)}" target="_blank" rel="noopener">${icon('attach')} ${esc(file.name)}</a>`;
+}
+async function showDetail(id) {
+  const seq = ++detailSequence;
+  const {item} = await request(pathFor(id));
+  if (detailSequence !== seq) return;
+  opened = item;
+  const url = safeLink(item.url);
+  const files = (item.files || []).map(f=>`<p>${attachmentLink(f)}</p>`).join('');
+  const actions = `
+    <button class="secondary" data-edit>编辑收藏</button>
+    ${starButton(item)}${url?`<a class="secondary" href="${esc(url)}" target="_blank" rel="noopener noreferrer">打开原文</a>`:''}`;
+  detail.innerHTML = `<div class="dialog-title"><h2>${esc(item.title)}</h2><button class="icon-btn" data-close aria-label="关闭">${icon('x')}</button></div>
+    <div class="detail-body"><div class="source-line">${badge(item)}${esc(item.source)} · ${esc(item.type)} · ${esc((item.created||'').slice(0,10))}${item.id.startsWith('demo-')?' · 示例收藏':''}</div>
+    <div class="tags">${(item.tags||[]).map(t=>`<span class="tag">${esc(t)}</span>`).join('')}</div>
+    ${item.summary?`<h3>内容摘要</h3><p>${esc(item.summary)}</p>`:''}
+    ${item.note?`<h3>摘录与备注</h3><p class="note">${esc(item.note)}</p>`:''}
+    ${files?`<h3>原始附件</h3>${files}`:''}
+    <div class="dialog-actions detail-actions">${actions}</div><p id="detail-msg" role="status"></p></div>`;
+  if (!detail.open) detail.showModal();
+}
+function showEditor(item = null) {
+  editing = item;
+  detailSequence++;
+  if (detail.open) detail.close();
+  form.reset();
+  $('#editor-title').textContent = item ? '编辑收藏' : '添加收藏';
+  $('#editor-help').textContent = item ? '修改内容后保存。新增附件将与已有附件一并保留。' : '链接、文字或附件，填一项即可保存。';
+  field('url').value = item?.url || '';
+  field('title').value = item?.title || '';
+  field('note').value = item?.note || '';
+  field('summary').value = item?.summary || '';
+  field('tags').value = (item?.tags || []).join('，');
+  $('#form-error').textContent = '';
+  $('#file-list').textContent = fileHint;
+  $('#existing-files').hidden = !item?.files?.length;
+  $('#existing-files').textContent = item?.files?.length ? '已保存附件 · ' + item.files.map(f=>f.name).join('、') : '';
+  $('#save-entry').textContent = item ? '保存修改' : '保存收藏';
+  editor.showModal();
+}
+async function maintain(action, name) {
+  if (backupBusy) return;
+  const path = action === 'rebuild' ? '/api/index/rebuild' : action === 'create' ? '/api/backups' : `/api/backups/${encodeURIComponent(name)}/${action}`;
+  backupBusy = true;
+  backupNote = {create:'正在创建备份…',verify:'正在试恢复并核对备份…',restore:'正在恢复到新目录…',rebuild:'正在重建索引…'}[action];
+  render();
+  try {
+    const result = await request(path, 'POST', {});
+    if (action === 'verify') backupNote = `验证通过，已核对 ${result.files} 个文件，重建索引后有 ${result.items} 条有效收藏。`;
+    if (action === 'restore') backupNote = `已恢复到新目录：${result.path}`;
+    if (action === 'create') backupNote = `已创建备份：${result.name}`;
+    if (action === 'rebuild') backupNote = 'SQLite 索引已重建。';
+  } catch (error) { backupNote = error.message; }
+  finally { backupBusy = false; await refresh(); }
+}
+async function clickButton(b) {
+  if (b.hasAttribute('data-add')) return showEditor();
+  if (b.hasAttribute('data-close')) return b.closest('dialog')?.close();
+  if (b.dataset.view || b.dataset.nav) return go(b.dataset.view || b.dataset.nav);
+  if (b.hasAttribute('data-reload')) return refresh();
+  if (b.dataset.topic) return go('topics', b.dataset.topic);
+  if (b.hasAttribute('data-kind')) { kind = b.dataset.kind; page = 1; return refresh(false); }
+  if (b.dataset.page) { page = Number(b.dataset.page); window.scrollTo(0,0); return refresh(false); }
+  if (b.dataset.item) return showDetail(b.dataset.item);
+  if (b.hasAttribute('data-edit')) return showEditor(opened);
+  if (b.dataset.maint) return maintain(b.dataset.maint, b.dataset.name);
+  if (b.dataset.star) {
+    b.disabled = true;
+    try {
+      await request(pathFor(b.dataset.star),'PATCH',{starred:b.dataset.next==='1'});
+      if (detail.open && opened?.id===b.dataset.star) await showDetail(b.dataset.star);
+      await refresh();
+    } finally { b.disabled = false; }
+  }
+}
+document.addEventListener('click', async event=>{
+  const button = event.target.closest('button');
+  if (!button || button.type === 'submit' && button.form) return;
+  try { await clickButton(button); }
+  catch (error) {
+    if (detail.open && $('#detail-msg')) $('#detail-msg').textContent = error.message;
+    else toast(error.message);
+  }
+});
+[detail,editor].forEach(d=>d.addEventListener('click',e=>{
+  if (e.target !== d || d === editor) return;
+  const rect = d.getBoundingClientRect();
+  if (e.clientX<rect.left || e.clientX>rect.right || e.clientY<rect.top || e.clientY>rect.bottom) d.close();
+}));
+search.oninput = () => {
+  clearTimeout(searchTimer);
+  loadingSequence++;
+  query = search.value.trim(); page = 1; kind = '';
+  if (view === 'backups' && query) view = 'timeline';
+  searchTimer = setTimeout(()=>refresh(false),160);
+};
+document.addEventListener('keydown', e=>{
+  if (e.key==='/' && !editor.open && !detail.open && !/INPUT|TEXTAREA/.test(document.activeElement.tagName)) { e.preventDefault(); search.focus(); }
+});
+fileInput.onchange = () => { $('#file-list').textContent = Array.from(fileInput.files,f=>f.name).join('、') || fileHint; };
+function readUpload(file) {
+  return new Promise((resolve,reject)=>{
+    const reader = new FileReader();
+    reader.onerror = () => reject(Error('附件读取失败。'));
+    reader.onload = () => resolve({name:file.name, data:reader.result.split(',')[1]});
+    reader.readAsDataURL(file);
+  });
+}
+form.onsubmit = async event=>{
+  event.preventDefault();
+  const err = $('#form-error'), save = $('#save-entry');
+  const item = editing;
+  const files = Array.from(fileInput.files);
+  const title = field('title').value.trim(), url = field('url').value.trim();
+  const note = field('note').value.trim(), summary = field('summary').value.trim();
+  const tags = Array.from(new Set(field('tags').value.split(/[,，、\n]/).map(t=>t.trim()).filter(Boolean)));
+  err.textContent = '';
+  if (!title && !url && !note && !summary && !files.length && !item?.files?.length) { err.textContent='请添加文字、链接或附件。'; return; }
+  if (url && !safeLink(url)) { err.textContent='请使用 HTTP 或 HTTPS 链接。'; return; }
+  if (files.length>8 || files.reduce((sum,f)=>sum+f.size,0)>16*1024*1024) { err.textContent='每次最多新增 8 个附件，合计 16 MB。'; return; }
+  save.disabled = true; save.textContent = '保存中…';
+  for (const close of editor.querySelectorAll('[data-close]')) close.disabled = true;
+  try {
+    const payload = {title,url,note,summary,tags,files:await Promise.all(files.map(readUpload))};
+    if (item) payload.revision = item.revision;
+    const result = await request(item ? pathFor(item.id) : '/api/items', item ? 'PUT' : 'POST', payload);
+    editor.close();
+    toast(item ? '修改已保存' : '已保存到本地资料库');
+    if (item) { await refresh(); await showDetail(result.item?.id || item.id); }
+    else await go('timeline');
+  } catch (error) {
+    err.textContent = error.status === 409 ? '该收藏已在其他位置修改。你填写的内容仍在这里。请先复制要保留的修改，再关闭并重新打开最新版本。' : error.message;
+  } finally {
+    save.disabled = false; save.textContent = item ? '保存修改' : '保存收藏';
+    for (const close of editor.querySelectorAll('[data-close]')) close.disabled = false;
+  }
+};
+editor.addEventListener('cancel',e=>{if ($('#save-entry').disabled) e.preventDefault();});
+refresh();
+window.addEventListener('focus', checkVersion);
+setInterval(checkVersion, 6000);
+
+})();

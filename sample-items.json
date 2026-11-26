@@ -1,0 +1,157 @@
+[
+  {
+    "id": "demo-transformer",
+    "title": "重读 Transformer：注意力如何连接上下文",
+    "url": "https://arxiv.org/abs/1706.03762",
+    "source": "arXiv",
+    "origin": "arXiv",
+    "author": "Ashish Vaswani 等",
+    "type": "论文",
+    "summary": "从机器翻译出发，原论文让序列中的词通过自注意力直接交换信息，再由多个注意力头学习不同的依赖关系。",
+    "note": "把 Figure 1 的两条信息流分开看：编码器内部的自注意力，以及解码器读取编码结果时的交叉注意力。",
+    "tags": [
+      "Transformer",
+      "注意力机制"
+    ],
+    "created": "2026-11-26T16:28:00+08:00",
+    "files": [],
+    "starred": true,
+    "cover": "/art/feature-torus.png",
+    "featured": true
+  },
+  {
+    "id": "demo-rag",
+    "title": "RAG 的起点：让生成模型先查资料",
+    "url": "https://arxiv.org/abs/2005.11401",
+    "source": "arXiv",
+    "origin": "arXiv",
+    "author": "Patrick Lewis 等",
+    "type": "论文",
+    "summary": "生成器如何利用检索到的维基百科段落？论文比较了为整段答案选择文档和为每个生成位置选择文档的两种做法。",
+    "note": "读 Figure 1 时留意一次生成里文档能否切换。这有助于理解 RAG-Sequence 和 RAG-Token 的区别。",
+    "tags": [
+      "RAG",
+      "知识检索"
+    ],
+    "created": "2026-11-25T10:15:00+08:00",
+    "files": [],
+    "starred": true,
+    "cover": "/art/feature-stack.png",
+    "featured": true
+  },
+  {
+    "id": "demo-agents",
+    "title": "什么时候值得用 Agent？",
+    "url": "https://www.anthropic.com/research/building-effective-agents",
+    "source": "Anthropic",
+    "origin": "技术博客",
+    "author": "Anthropic Engineering",
+    "type": "文章",
+    "summary": "Anthropic 用提示链、路由、并行等模式说明，哪些任务可以预先写好步骤，哪些适合交给模型自主选择工具和下一步。",
+    "note": "整理收藏时，写入笔记和保存附件都有明确步骤。可以把更多模型判断留给主题归类和关联条目。",
+    "tags": [
+      "AI Agent",
+      "工作流"
+    ],
+    "created": "2026-11-24T18:06:00+08:00",
+    "files": [],
+    "starred": true,
+    "cover": "/art/feature-network.png",
+    "featured": true
+  },
+  {
+    "id": "demo-attention-video",
+    "title": "用动画看懂 Q、K、V 怎样交换信息",
+    "url": "https://www.3blue1brown.com/lessons/attention/",
+    "source": "3Blue1Brown",
+    "origin": "视频课程",
+    "author": "Grant Sanderson",
+    "type": "视频",
+    "summary": "这节课把词向量、点积和加权求和连成一段动画，逐步展示注意力如何让同一个词在不同句子里产生不同的表示。",
+    "note": "适合和 Transformer 原论文对照着看，尤其是用权重对 value 向量求和的一段。",
+    "tags": [
+      "注意力机制",
+      "可视化"
+    ],
+    "created": "2026-11-26T14:35:00+08:00",
+    "files": [],
+    "starred": false,
+    "featured": false
+  },
+  {
+    "id": "demo-nanogpt",
+    "title": "沿着 nanoGPT 跑一遍语言模型训练",
+    "url": "https://github.com/karpathy/nanoGPT",
+    "source": "GitHub",
+    "origin": "项目主页",
+    "author": "Andrej Karpathy",
+    "type": "项目",
+    "summary": "从莎士比亚文本示例开始，对照训练脚本与模型定义，可以追清分词、采样、计算损失和更新参数的顺序。",
+    "note": "先读 train.py 建立全局印象，再回到 model.py 看一个注意力块。",
+    "tags": [
+      "Transformer",
+      "模型训练"
+    ],
+    "created": "2026-11-26T09:42:00+08:00",
+    "files": [],
+    "starred": false,
+    "featured": false
+  },
+  {
+    "id": "demo-lora",
+    "title": "LoRA 为什么只训练一小部分参数",
+    "url": "https://arxiv.org/abs/2106.09685",
+    "source": "arXiv",
+    "origin": "arXiv",
+    "author": "Edward J. Hu 等",
+    "type": "论文",
+    "summary": "LoRA 冻结预训练权重，把需要学习的权重变化拆成两个较小矩阵的乘积，从而减少微调时需要更新的参数。",
+    "note": "下次做小规模微调时，对照论文看看秩和适配层的选择分别影响什么。",
+    "tags": [
+      "LoRA",
+      "模型训练"
+    ],
+    "created": "2026-11-25T18:12:00+08:00",
+    "files": [],
+    "starred": false,
+    "featured": false
+  },
+  {
+    "id": "demo-circuits",
+    "title": "放大神经网络，看一条视觉回路",
+    "url": "https://distill.pub/2020/circuits/zoom-in/",
+    "source": "Distill",
+    "origin": "技术博客",
+    "author": "Chris Olah 等",
+    "type": "文章",
+    "summary": "研究者从视觉网络的一组神经元出发，追踪特征如何在层与层之间组合，用可视化解释局部计算过程。",
+    "note": "回看曲线检测的例子，关注每层提取的特征如何传递给下一个神经元。",
+    "tags": [
+      "可解释性",
+      "可视化"
+    ],
+    "created": "2026-11-24T11:24:00+08:00",
+    "files": [],
+    "starred": false,
+    "featured": false
+  },
+  {
+    "id": "demo-projector",
+    "title": "在浏览器里探索词向量的邻居",
+    "url": "https://projector.tensorflow.org/",
+    "source": "TensorFlow",
+    "origin": "项目主页",
+    "author": "TensorFlow",
+    "type": "项目",
+    "summary": "Embedding Projector 将高维向量投影到可交互的空间中。选中一个点，可以查看它周围的邻居，并比较不同投影下的分布。",
+    "note": "做检索实验时，可以导入一小批向量和标签，看看相似段落有没有聚在一起。",
+    "tags": [
+      "知识检索",
+      "可视化"
+    ],
+    "created": "2026-11-23T15:20:00+08:00",
+    "files": [],
+    "starred": false,
+    "featured": false
+  }
+]

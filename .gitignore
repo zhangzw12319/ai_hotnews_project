@@ -1,0 +1,11 @@
+# Keep the repository limited to the application and its public assets.
+/*
+!/.gitignore
+!/*.py
+!/*.cmd
+!/sample-items.json
+!/dist/
+__pycache__/
+*.sqlite3*
+*.zip
+.env*

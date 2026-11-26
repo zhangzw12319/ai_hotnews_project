@@ -1,0 +1,49 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <meta name="theme-color" content="#fbfaf7">
+  <title>拾闻 · 个人 AI 阅读台</title>
+  <link rel="stylesheet" href="/style.css">
+  <script defer src="/app.js"></script>
+</head>
+<body>
+<aside class="sidebar">
+  <div class="brand"><span class="brand-mark" aria-hidden="true"><i></i><i></i><i></i></span><div><b>拾闻</b><span>AI FIELDNOTES</span></div></div>
+  <div class="side-label">工作台</div>
+  <nav class="nav-list" aria-label="主导航">
+    <button data-view="overview"><span data-icon="layout"></span>今日概览</button>
+    <button data-view="timeline"><span data-icon="time"></span>收藏时间线</button>
+    <button data-view="topics"><span data-icon="topics"></span>主题索引</button>
+    <button data-view="stars"><span data-icon="star"></span>已标星</button>
+    <button data-view="backups"><span data-icon="archive"></span>备份与恢复</button>
+  </nav>
+  <div class="side-bottom"><span class="workspace-icon" data-icon="layers"></span><div><b>本地工作区</b><small id="connection">正在连接</small></div></div>
+</aside>
+<div class="workspace">
+  <header class="toolbar">
+    <div class="crumb"><span class="desk-label" data-icon="panel"></span><span class="desk-label">工作台</span><em class="desk-label">/</em><b id="crumb-label">今日概览</b><strong class="mobile-brand">拾闻</strong></div>
+    <div class="tools"><label class="search"><span data-icon="search"></span><input id="search" type="search" placeholder="搜索收藏…" aria-label="搜索收藏"><kbd>/</kbd></label>
+    <button class="primary" data-add><span data-icon="plus"></span><span>添加收藏</span></button></div>
+  </header>
+  <main id="main"></main>
+</div>
+<nav class="bottom-nav" aria-label="手机导航"><button data-view="overview"><span data-icon="layout"></span>概览</button><button data-view="timeline"><span data-icon="time"></span>时间线</button><button data-view="topics"><span data-icon="topics"></span>主题</button><button data-view="stars"><span data-icon="star"></span>标星</button><button data-view="backups"><span data-icon="archive"></span>备份</button></nav>
+<dialog id="detail-dialog" class="dialog"></dialog>
+<dialog id="add-dialog" class="dialog">
+  <form id="add-form">
+    <div class="dialog-title"><h2 id="editor-title">添加收藏</h2><button class="icon-btn" type="button" data-close aria-label="关闭"><span data-icon="x"></span></button></div>
+    <p class="form-help" id="editor-help">链接、摘录或附件，填一项即可保存。</p>
+    <label>原文链接<input id="entry-url" type="url" placeholder="https://…" maxlength="4096"></label>
+    <label>标题 <small>选填</small><input id="entry-title" placeholder="给这条收藏起个名字" maxlength="240"></label>
+    <label>摘录或备注<textarea id="entry-note" maxlength="60000" placeholder="记下值得留下的一句话…" rows="3"></textarea></label>
+    <label>摘要 <small>选填</small><textarea id="entry-summary" placeholder="这条收藏讲了什么？" rows="2"></textarea></label>
+    <label>主题标签 <small>用逗号分隔</small><input id="entry-tags" placeholder="例如：视频生成，论文精读"></label>
+    <div id="existing-files" class="existing-files" hidden></div>
+    <div class="file-box"><label><span data-icon="attach"></span><span>选择截图或 PDF</span><input id="entry-files" type="file" accept="image/png,image/jpeg,image/webp,application/pdf" multiple></label><small id="file-list">支持 JPG、PNG、WebP 和 PDF</small></div>
+    <p id="form-error" role="alert"></p><div class="dialog-actions"><button type="button" class="secondary" data-close>取消</button><button class="primary" id="save-entry" type="submit">保存收藏</button></div>
+  </form>
+</dialog>
+<div role="status" class="toast" id="toast" hidden></div>
+</body></html>
