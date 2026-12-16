@@ -2,17 +2,34 @@
 <html lang="zh-CN">
 <head>
   <meta charset="utf-8">
-  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <meta name="viewport" content="width=device-width,initial-scale=1,interactive-widget=resizes-content">
   <meta name="theme-color" content="#fbfaf7">
   <title>拾闻 · 个人 AI 阅读台</title>
   <link rel="stylesheet" href="/style.css">
   <link rel="stylesheet" href="/releases.css">
   <link rel="stylesheet" href="/calendar.css">
+  <link rel="stylesheet" href="/security.css">
   <script defer src="/releases.js"></script>
   <script defer src="/calendar.js"></script>
+  <script defer src="/security.js"></script>
   <script defer src="/app.js"></script>
 </head>
 <body>
+<section id="gate" aria-labelledby="gate-title">
+  <div class="dialog">
+    <div class="brand"><span class="brand-mark" aria-hidden="true"><i></i><i></i><i></i></span><div><b>拾闻</b><span>AI FIELDNOTES</span></div></div>
+    <h1 id="gate-title">正在连接资料库</h1>
+    <p class="form-help" id="gate-note" role="status"></p>
+    <form id="login-form" method="post" hidden>
+      <label>用户名<input id="login-name" autocomplete="username" autocapitalize="none" spellcheck="false" required></label>
+      <label>密码<input id="login-password" type="password" autocomplete="current-password" required></label>
+      <p class="error" id="login-error" role="alert"></p>
+      <button class="primary" type="submit">登录</button>
+    </form>
+    <button type="button" class="secondary" id="retry-connection" hidden>重新连接</button>
+  </div>
+</section>
+<div id="library" hidden>
 <aside class="sidebar">
   <div class="brand"><span class="brand-mark" aria-hidden="true"><i></i><i></i><i></i></span><div><b>拾闻</b><span>AI FIELDNOTES</span></div></div>
   <div class="side-label">工作台</div>
@@ -21,39 +38,118 @@
     <button data-view="timeline"><span data-icon="time"></span>收藏时间线</button>
     <button data-view="topics"><span data-icon="topics"></span>主题索引</button>
     <button data-view="stars"><span data-icon="star"></span>已标星</button>
-    <button data-view="backups"><span data-icon="archive"></span>备份与恢复</button>
+    <button data-view="backups" data-local><span data-icon="archive"></span>备份与恢复</button>
+    <button data-security data-local><span data-icon="lock"></span>访问设置</button>
     <button data-view="releases"><span data-icon="journal"></span>更新日志</button>
+    <button data-logout data-remote><span data-icon="logout"></span>退出登录</button>
   </nav>
-  <div class="side-bottom"><span class="workspace-icon" data-icon="layers"></span><div><b>本地工作区</b><small id="connection">正在连接</small></div></div>
+  <div class="side-bottom"><span class="workspace-icon" data-icon="layers"></span><div><b>个人资料库</b><small data-connection role="status">正在连接</small></div></div>
 </aside>
 <div class="workspace">
   <header class="toolbar">
-    <div class="crumb"><span class="desk-label" data-icon="panel"></span><span class="desk-label">工作台</span><em class="desk-label">/</em><b id="crumb-label">今日概览</b><strong class="mobile-brand">拾闻</strong></div>
+    <div class="crumb"><span class="desk-label" data-icon="panel"></span><span class="desk-label">工作台</span><em class="desk-label">/</em><b id="crumb-label">今日概览</b><span class="mobile-brand"><strong>拾闻</strong><small data-connection role="status">正在连接</small></span></div>
     <div class="tools"><label class="search"><span data-icon="search"></span><input id="search" type="search" placeholder="搜索收藏…" aria-label="搜索收藏"><kbd>/</kbd></label>
+    <span id="read-only" hidden><span data-icon="lock"></span>只读</span>
     <button class="primary" data-add><span data-icon="plus"></span><span>添加收藏</span></button></div>
   </header>
   <main id="main"></main>
 </div>
-<nav class="bottom-nav" aria-label="手机导航"><button data-view="overview"><span data-icon="layout"></span>概览</button><button data-view="timeline"><span data-icon="time"></span>时间线</button><button data-view="topics"><span data-icon="topics"></span>主题</button><button data-view="stars"><span data-icon="star"></span>标星</button><button data-view="backups"><span data-icon="archive"></span>备份</button><button data-view="releases" aria-label="更新日志"><span data-icon="journal"></span>日志</button></nav>
+<nav class="bottom-nav" aria-label="手机导航">
+  <button data-view="overview"><span data-icon="layout"></span>概览</button>
+  <button data-view="timeline"><span data-icon="time"></span>时间线</button>
+  <button data-view="topics"><span data-icon="topics"></span>主题</button>
+  <button data-view="stars"><span data-icon="star"></span>标星</button>
+  <button data-view="backups" data-local><span data-icon="archive"></span>备份</button>
+  <button data-security data-local><span data-icon="lock"></span>设置</button>
+  <button data-view="releases" aria-label="更新日志"><span data-icon="journal"></span>日志</button>
+  <button data-logout data-remote><span data-icon="logout"></span>退出</button>
+</nav>
 <dialog id="detail-dialog" class="dialog"></dialog>
 <dialog id="add-dialog" class="dialog">
   <form id="add-form">
     <div class="dialog-title"><h2 id="editor-title">添加收藏</h2><button class="icon-btn" type="button" data-close aria-label="关闭"><span data-icon="x"></span></button></div>
     <p class="form-help" id="editor-help">链接、摘录或附件，填一项即可保存。</p>
-    <label>原文链接<input id="entry-url" type="url" placeholder="https://…" maxlength="4096"></label>
-    <label>标题 <small>选填</small><input id="entry-title" placeholder="给这条收藏起个名字" maxlength="240"></label>
-    <div class="classification-fields">
+    <div class="url-row"><label>原文链接<input id="entry-url" type="url" placeholder="https://…" maxlength="4096" autocapitalize="none" spellcheck="false"></label>
+      <button class="secondary" type="button" id="paste-url">粘贴</button></div>
+    <label class="extra-field">标题 <small>选填</small><input id="entry-title" placeholder="给这条收藏起个名字" maxlength="240"></label>
+    <div class="classification-fields extra-field">
       <label for="entry-type">内容类型<select id="entry-type"></select></label>
       <label for="entry-source">来源<input id="entry-source" list="source-suggestions" placeholder="选择或输入，留空自动识别" maxlength="240" autocomplete="off"></label>
       <datalist id="source-suggestions"></datalist>
     </div>
     <label>摘录或备注<textarea id="entry-note" maxlength="60000" placeholder="记下值得留下的一句话…" rows="3"></textarea></label>
-    <label>摘要 <small>选填</small><textarea id="entry-summary" placeholder="这条收藏讲了什么？" rows="2"></textarea></label>
-    <label>主题标签 <small>用逗号分隔</small><input id="entry-tags" placeholder="例如：视频生成，论文精读"></label>
+    <label class="extra-field">摘要 <small>选填</small><textarea id="entry-summary" placeholder="这条收藏讲了什么？" rows="2"></textarea></label>
+    <label class="extra-field">主题标签 <small>用逗号分隔</small><input id="entry-tags" placeholder="例如：视频生成，论文精读"></label>
     <div id="existing-files" class="existing-files" hidden></div>
     <div class="file-box"><label><span data-icon="attach"></span><span>选择截图或 PDF</span><input id="entry-files" type="file" accept="image/png,image/jpeg,image/webp,application/pdf" multiple></label><small id="file-list">支持 JPG、PNG、WebP 和 PDF</small></div>
-    <p id="form-error" role="alert"></p><div class="dialog-actions"><button type="button" class="secondary" data-close>取消</button><button class="primary" id="save-entry" type="submit">保存收藏</button></div>
+    <button type="button" id="more-fields" class="link-btn" aria-expanded="false">补充标题、分类和标签</button>
+    <div class="editor-footer"><p id="form-error" role="alert"></p><div class="dialog-actions"><button type="button" class="secondary" data-close>取消</button><button class="primary" id="save-entry" type="submit">保存收藏</button></div></div>
+  </form>
+</dialog>
+<dialog id="security-dialog" class="dialog" aria-labelledby="security-title">
+  <div class="dialog-title"><h2 id="security-title">访问设置</h2><button class="icon-btn" type="button" data-close aria-label="关闭"><span data-icon="x"></span></button></div>
+  <p class="form-help">仅限本机管理。远程设备须先通过 Tailscale 授权，再登录拾闻。</p>
+  <section id="account-section" hidden aria-labelledby="accounts-title">
+    <div class="security-heading">
+      <h3 id="accounts-title">远程账号 <small id="account-count"></small></h3>
+      <button id="add-account" type="button" class="secondary">添加账号</button>
+    </div>
+    <p class="form-help">账号共用资料库和受信任设备。账号变更立即生效，修改或删除只会退出该账号。</p>
+    <div id="account-list"></div>
+    <template id="account-row">
+      <div class="account-row">
+        <bdi></bdi>
+        <span class="account-role"></span>
+        <button type="button" class="edit-account">修改</button>
+        <button type="button" class="delete-account">删除</button>
+      </div>
+    </template>
+    <p id="account-limit" role="status" hidden>已达 5 个账号上限，请先删除一个再添加。</p>
+  </section>
+  <form id="security-form" method="post" hidden>
+    <details id="home-access">
+      <summary>家庭局域网免登录（只读）<small id="lan-count"></small></summary>
+      <p class="form-help">清单内的设备仅可在当前家庭网络通过 HTTP 查看收藏和下载附件。IP 地址无法证明设备身份，建议先在路由器上为设备保留 DHCP 地址。清空清单即可关闭。</p>
+      <label>本机家庭网卡的 IPv4 地址<input id="lan-address" inputmode="decimal" autocomplete="off" spellcheck="false"></label>
+      <label>允许的设备 IPv4 地址 <small>每行一个</small><textarea id="lan-clients" rows="3" autocomplete="off" spellcheck="false"></textarea></label>
+    </details>
+    <div class="security-heading"><h3>远程访问</h3><label><input type="checkbox" id="allow-remote"> 允许登录</label></div>
+    <p id="vpn-state" class="form-help"></p>
+    <div id="access-url" hidden>
+      <div class="url-row"><input id="remote-url" aria-label="私有 HTTPS 地址" readonly><button type="button" class="secondary" id="copy-url">复制</button></div>
+      <details id="show-qr"><summary>手机扫码打开</summary><img id="remote-qr" alt="拾闻私有访问地址二维码" loading="lazy"></details>
+    </div>
+    <fieldset id="trusted"><legend>信任的 Tailscale 设备</legend><div id="device-list"></div></fieldset>
+    <button class="link-btn" type="button" id="revoke">退出所有远程会话</button>
+    <p class="form-help">保存访问设置会退出所有远程会话。</p>
+  </form>
+  <div class="editor-footer">
+    <p id="security-message" role="status"></p>
+    <div class="dialog-actions"><button type="button" class="secondary" data-close>关闭</button><button type="submit" class="primary" id="security-save" form="security-form" disabled>保存访问设置</button></div>
+  </div>
+</dialog>
+<dialog id="account-dialog" class="dialog" aria-labelledby="account-title">
+  <div class="dialog-title">
+    <h2 id="account-title">添加账号</h2>
+    <button class="icon-btn" type="button" data-close aria-label="关闭"><span data-icon="x"></span></button>
+  </div>
+  <form id="account-form" method="post" autocomplete="off">
+    <label>用户名<input id="remote-name" autocomplete="off" autocapitalize="none" spellcheck="false"></label>
+    <label>账号权限<select id="account-role">
+      <option value="reader">只读</option>
+      <option value="editor">可编辑</option>
+    </select></label>
+    <p class="form-help">只读账号可浏览、搜索和下载附件。可编辑账号还能添加、修改收藏和标星。</p>
+    <label>新密码 <small id="password-hint"></small><input id="new-password" type="password" autocomplete="new-password" aria-describedby="password-rule"></label>
+    <p class="form-help" id="password-rule">15 至 128 个字符，至少包含 5 种不同的字符。</p>
+    <label>确认新密码<input id="confirm-password" type="password" autocomplete="new-password"></label>
+    <p id="account-error" class="error" role="alert"></p>
+    <div class="dialog-actions">
+      <button class="secondary" type="button" data-close>取消</button>
+      <button class="primary" type="submit">保存账号</button>
+    </div>
   </form>
 </dialog>
 <div role="status" class="toast" id="toast" hidden></div>
+</div>
 </body></html>

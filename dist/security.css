@@ -1,0 +1,76 @@
+[hidden]{display:none!important}
+.sidebar{overflow-y:auto}
+[data-connection]{white-space:nowrap;color:var(--accent)}
+.side-bottom small:not(.connected){color:var(--accent)}
+[data-connection].connected{color:#476745}
+.mobile-brand small{display:block;letter-spacing:0;font:500 11px/1.35 var(--sans)}
+#gate{min-height:100dvh;display:grid;place-items:center;background:var(--side);padding:18px 0}
+#gate .dialog{width:min(390px,calc(100vw - 28px));max-height:none;padding:clamp(22px,5vw,36px)}
+#gate .brand{margin:0 0 28px;padding:0}
+#gate-title{font:700 23px/1.4 var(--serif)}
+#gate button{width:100%;min-height:44px;justify-content:center}
+#login-form button{margin-top:18px}
+.error{color:#a43c2c;font-size:14px}
+.form-help,#security-message,#device-list{font-size:14px;line-height:1.65}
+.security-heading,.url-row{display:flex;align-items:center;justify-content:space-between;gap:10px}
+.security-heading h3{font:700 19px/1.5 var(--serif)}
+#account-count{font:500 13px var(--sans);color:var(--muted);font-variant-numeric:tabular-nums}
+#account-section .form-help,#security-form>.form-help{margin-bottom:10px}
+#account-dialog{width:min(425px,calc(100vw - 28px))}
+#account-dialog::backdrop{background:#252a2259}
+#account-dialog .form-help{margin:-5px 0 12px;font-size:13px}
+#account-role{display:block;width:100%;margin-top:6px;border:1px solid #cbd0c1;background:#fffef9;padding:9px;border-radius:6px;color:var(--ink);font:400 16px var(--sans)}
+.account-role,#read-only{color:#54664d;font-size:12px;background:#e8ece2;border-radius:5px;padding:3px 7px;white-space:nowrap}
+#read-only{display:flex;align-items:center;gap:5px;padding:7px 10px;font-size:14px}
+#read-only .ic{width:15px;height:15px}
+.read-star{color:var(--accent);padding:5px}
+#account-list{font-size:14px;color:var(--muted)}
+.account-row{display:flex;align-items:center;border-top:1px solid var(--line);gap:6px}
+.account-row bdi{flex:1;min-width:0;overflow-wrap:anywhere;color:var(--ink);font-weight:600}
+.account-row button{padding:9px 6px;color:#465641}
+.account-row button:hover{text-decoration:underline}
+.account-row .delete-account,#account-limit{color:#a43c2c}
+#account-limit{font-size:13px;margin-top:5px;line-height:1.5}
+#add-account:disabled{cursor:not-allowed}
+#security-dialog label,.url-row label{display:block;font-size:14px;font-weight:600}
+#security-dialog input[type=checkbox]{display:inline-block;width:16px;height:16px;padding:0;margin:0 4px 0 0;vertical-align:middle;accent-color:var(--accent)}
+#security-dialog details{font-size:14px;margin-top:15px}
+#security-dialog summary{cursor:pointer;font-weight:600;padding-block:8px}
+#security-dialog summary small{color:var(--muted);font-weight:400;margin-left:6px}
+#security-dialog .link-btn,#more-fields{color:var(--accent);padding:8px 0;font-size:14px}
+#home-access{border-block:1px solid var(--line);padding-block:6px;margin-bottom:16px}
+#home-access label{margin-bottom:12px}
+#trusted{border:1px solid var(--line);border-radius:8px;padding:8px 12px;margin:18px 0 12px;min-width:0}
+#trusted legend{font-size:14px;font-weight:600}
+#device-list{color:#515a4c;overflow-wrap:anywhere}
+#device-list label{font-weight:400;cursor:pointer;padding:5px 0}
+#access-url{padding:8px 12px;background:var(--side);border-radius:8px}
+#access-url details{margin:0}
+#remote-qr{display:block;width:min(220px,100%);margin:6px auto}
+#remote-url{min-width:0;margin:0;font:14px/1.4 Consolas,monospace}
+.url-row button{flex:none;min-height:40px}
+.url-row label{flex:1;min-width:0}
+#add-dialog .url-row{align-items:flex-end;margin-block:12px}
+#paste-url,#more-fields{display:none}
+.quick #paste-url,.quick #more-fields{display:flex}
+#file-list{overflow-wrap:anywhere}
+.dialog{scroll-padding-bottom:86px}
+.editor-footer{position:sticky;bottom:-25px;padding:10px 0 18px;margin-bottom:-18px;background:var(--paper);z-index:1}
+.editor-footer .dialog-actions{margin-top:6px}
+#security-message:empty,#form-error:empty{display:none}
+@media(max-width:740px){
+  .toolbar{gap:6px;padding-inline:12px}
+  .crumb{flex:none}
+  .tools,.tools .search,.tools .search input{min-width:0}
+  .tools .primary{flex:none;min-height:40px}
+  .tools .search input{width:clamp(46px,20vw,140px)}
+  .dialog{padding:18px;max-height:94dvh}
+  .dialog input:not([type=file]),.dialog textarea,.classification-fields select{font-size:16px}
+  .dialog .dialog-actions button,.url-row button{min-height:44px}
+  .account-row button,#add-account{min-width:44px;min-height:44px}
+  .editor-footer{bottom:-18px;padding-bottom:max(12px,env(safe-area-inset-bottom))}
+  .quick .form-help{margin-bottom:10px}
+  .quick .file-box{padding-block:9px}
+  #add-dialog .dialog-actions .primary{flex:1}
+  .bottom-nav button{padding-inline:2px}
+}

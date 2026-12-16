@@ -18,18 +18,32 @@
 
 ## 本地部署
 
-部署之前，你需要准备一台已安装 Python 的 Windows 电脑。
+1. 在 Windows 上为所有用户安装 64 位 Python（建议 3.14，加入 PATH），把仓库放在本机固定 NTFS 盘的独立目录。若需扫码，用管理员终端为该全局 Python 安装 `python -m pip install qrcode`。
+2. **隔离与自启**　先关闭手动服务。使用资料库所属的管理员账户双击 `enable-autostart.cmd`，确认 Windows UAC。安装器为网站创建本地标准账户，自动生成独立随机长密码，并配置 [批处理登录权限](https://learn.microsoft.com/en-us/windows/win32/TaskSchd/security-contexts-for-running-tasks) 和目录权限。网站与 Tailscale 状态读取分别以普通权限运行。
+3. 打开 `http://localhost:8765/`。双击 `disable-autostart.cmd` 可关闭自启，`start.cmd` 可手动启动。首次安装隔离前，手动启动沿用当前用户权限。安装后保持项目路径不变，更新代码后重启服务。
 
-1. 你只需双击 `start.cmd` 即可启动服务。
-2. 服务启动之后，你在浏览器中访问 `http://localhost:8765/` 即可开始使用。
+**Windows 专户**　`sw_` 开头的专户负责运行网站，默认拒绝远程桌面和 Windows 网络登录。手机使用拾闻账号。请勿自行重置专户密码或删除专户，以免影响自启和配置解密。旧版隔离安装可双击 `start.cmd` 补齐限制。
 
-如果你希望手机也能共用同一份收藏，可以在服务运行期间，让 Android 设备连接同一受信任的 Wi-Fi，然后在浏览器中访问 `http://<电脑局域网 IP>:8765/`。
+**换机**　从资料备份迁移收藏，重新设置登录账号、设备授权和私有 HTTPS。Git 不包含个人资料或本机密钥。拾闻写入前按目标盘预留至少 10% 空间，临时文件、索引日志和元数据也计入预估。
 
-如果你只希望在本机访问，可以在项目目录的 PowerShell 中执行以下命令：
+## 私有远程访问
 
+```mermaid
+flowchart TD
+    S[拾闻 Serendipity] --> A[本机电脑] & B[家庭局域网] & C[外部网络]
+    A --> L[localhost · 本机管理]
+    B --> H[指定家庭网络和设备 · 免登录只读]
+    C --> T[Tailscale 设备授权] --> E[Serve 私有 HTTPS] --> P[拾闻账号登录]
+    L & H & P --> D[Python 服务]
+    D --> V[Markdown · SQLite · 截图和 PDF]
 ```
-.\start.cmd --host 127.0.0.1
-```
+
+- **在家**　可在本机「访问设置」指定家庭网卡和允许免登录只读的设备 IPv4 地址。仅适用于可信网络，建议在路由器保留这些地址。留空即可关闭。
+- **在外**　电脑和手机登录同一 Tailscale 账号。在管理台启用设备审批和 HTTPS，限制仅指定设备可访问本机 TCP 443。证书域名会公开记录，请先选择中性设备名。用 `tailscale serve --bg --https=443 http://127.0.0.1:8766` 配置独占入口，无需 Funnel、子网共享或路由器端口映射。无人登录时访问还需启用 Run unattended。
+- **首次登录**　在本机「访问设置」添加账号（密码至少 15 位），勾选设备、允许登录并保存。手机使用页面显示的 HTTPS 地址。
+- **账号管理**　最多 5 个账号，共用资料库和受信任设备。新账号默认只读，需收藏时选「可编辑」。旧账号保留编辑权限。修改或删除立即退出该账号，删除最后一个会关闭远程登录。
+
+认证配置用 Windows DPAPI 加密，隔离模式存放在项目所在盘的 `\ShiwenPrivate-…\state\`，普通模式使用 `%LOCALAPPDATA%\Shiwen\`。安装时迁移原配置，原密文保留。备份、恢复和访问设置仅本机可用。请单独保管资料和 ZIP 备份。
 
 ## 致谢
 

@@ -6,14 +6,15 @@ import uuid
 import zipfile
 from pathlib import Path
 
+import disk_guard
 from library import Conflict, atomic_text
 from server import Application
 
 
 class LibraryIntegrationTests(unittest.TestCase):
     def setUp(self):
-        self.temp = tempfile.TemporaryDirectory()
-        self.addCleanup(self.temp.cleanup)
+        self.temp = tempfile.TemporaryDirectory(dir=Path(__file__).resolve().parent)
+        self.addCleanup(disk_guard.retry_busy, self.temp.cleanup)
         self.root = Path(self.temp.name)
         self.app = Application(self.root / "vault")
         self.notes = self.app.library

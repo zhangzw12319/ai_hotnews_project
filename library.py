@@ -10,6 +10,8 @@ from datetime import datetime
 from pathlib import Path
 from urllib.parse import quote, urlsplit
 
+import disk_guard
+
 SAMPLES = Path(__file__).with_name("sample-items.json")
 ITEM_ID = r"(?:[0-9a-f]{32}|demo-[a-z0-9]+(?:-[a-z0-9]+)*)"
 MAX_FILES = 8
@@ -57,14 +59,30 @@ def text_field(payload, name, limit):
     return value.strip()
 
 
-def clean_file(upload):
-    if not isinstance(upload, dict):
-        raise BadRequest("附件格式无效")
-    original = text_field(upload, "name", 255)
+def attachment_type(original, header):
+    """Use the same allowlist for new uploads and files added directly to the vault."""
     name = re.sub(r'[<>:"/\\|?*\x00-\x1f]', "_", original).strip(" .")
     reserved = re.fullmatch(r"(?:con|prn|aux|nul|com[1-9¹²³]|lpt[1-9¹²³])(?:\..*)?", name, re.I)
     if not name or name != original or reserved or len(name) > 190:
         raise BadRequest("请使用有效的附件文件名")
+    suffix = Path(name).suffix.lower()
+    formats = {
+        ".pdf": ("application/pdf", (b"%PDF-",)),
+        ".jpg": ("image/jpeg", (b"\xff\xd8\xff",)),
+        ".png": ("image/png", (b"\x89PNG\r\n\x1a\n",)),
+        ".gif": ("image/gif", (b"GIF87a", b"GIF89a")),
+        ".webp": ("image/webp", (b"RIFF",)),
+    }
+    mime, signatures = formats.get(".jpg" if suffix == ".jpeg" else suffix, ("", ()))
+    if not header.startswith(signatures) or (suffix == ".webp" and header[8:12] != b"WEBP"):
+        raise BadRequest("请选择有效的 PNG、JPEG、GIF、WebP 图片或 PDF")
+    return mime
+
+
+def clean_file(upload):
+    if not isinstance(upload, dict):
+        raise BadRequest("附件格式无效")
+    name = text_field(upload, "name", 255)
     encoded = upload.get("data")
     if not isinstance(encoded, str):
         raise BadRequest("附件内容无效")
@@ -74,16 +92,7 @@ def clean_file(upload):
         data = base64.b64decode(encoded, validate=True)
     except ValueError:
         raise BadRequest("附件编码无效") from None
-    suffix = Path(name).suffix.lower()
-    formats = {
-        ".pdf": data.startswith(b"%PDF-"),
-        ".jpg": data.startswith(b"\xff\xd8\xff"), ".jpeg": data.startswith(b"\xff\xd8\xff"),
-        ".png": data.startswith(b"\x89PNG\r\n\x1a\n"),
-        ".gif": data.startswith((b"GIF87a", b"GIF89a")),
-        ".webp": data.startswith(b"RIFF") and data[8:12] == b"WEBP",
-    }
-    if not formats.get(suffix):
-        raise BadRequest("请选择有效的 PNG、JPEG、GIF、WebP 图片或 PDF")
+    attachment_type(name, data[:12])
     return name, data
 
 
@@ -91,16 +100,20 @@ class Conflict(ValueError):
     """An edit would overwrite a newer version of the note."""
 
 
-def atomic_text(path, value):
+@disk_guard.writing
+def atomic_text(path, value, *, reserve=0):
+    # The replacement and its predecessor coexist until os.replace succeeds.
+    disk_guard.require(path.parent, disk_guard.allocated(len(value.encode("utf-8"))) + reserve)
     fd, name = tempfile.mkstemp(dir=path.parent, prefix=".pending-")
     try:
         with os.fdopen(fd, "w", encoding="utf-8", newline="\n") as stream:
             stream.write(value)
             stream.flush()
             os.fsync(stream.fileno())
-        os.replace(name, path)
+        disk_guard.require(path.parent, reserve)
+        disk_guard.retry_busy(os.replace, name, path)
     finally:
-        Path(name).unlink(missing_ok=True)
+        disk_guard.retry_busy(Path(name).unlink, missing_ok=True)
 
 
 def check_path(root, path):
@@ -154,6 +167,13 @@ def read_entry(folder):
             check_path(folder, path)
             if path.is_file():
                 info = path.stat()
+                if info.st_nlink != 1:
+                    continue
+                try:
+                    with path.open("rb") as stream:
+                        attachment_type(path.name, stream.read(12))
+                except BadRequest:
+                    continue
                 revision.update(f"\0{path.name}\0{info.st_size}\0{info.st_mtime_ns}".encode())
                 files.append({"name": path.name, "url": f"/attachments/{folder.name}/{quote(path.name)}"})
     return {
@@ -217,7 +237,8 @@ def replace_properties(header, fields):
     return "\n".join(kept)
 
 
-def write_note(folder, entry, uploads, initial=False):
+@disk_guard.writing
+def write_note(folder, entry, uploads, initial=False, *, vault=None):
     path = check_path(folder, folder / "收藏.md")
     header, body = ("", "") if initial else split_note(path.read_text(encoding="utf-8-sig"))
     intro = body.partition("\n## 我的摘录\n")[0]
@@ -232,11 +253,17 @@ def write_note(folder, entry, uploads, initial=False):
     elif link:
         intro = intro.rstrip() + "\n\n" + link + "\n"
     fields = {k: v for k, v in entry.items() if k not in {"title","note","files","revision"}}
+    header = replace_properties(header, fields)
+    reserve = disk_guard.index_reserve(vault or folder.parent, len((header + entry["note"]).encode()))
+    # Allow for Markdown, attachment links, a directory and every uploaded file.
+    text_size = len((header + intro + entry["note"]).encode()) + 4096 * len(uploads) + 128
+    files_size = sum(disk_guard.allocated(len(data)) for _, data in uploads)
+    disk_guard.require(folder, reserve + files_size + disk_guard.allocated(text_size) + disk_guard.BLOCK)
     added = []
     try:
         if uploads:
             attachments = check_path(folder, folder / "附件")
-            attachments.mkdir(exist_ok=True)
+            disk_guard.mkdir(attachments)
             links = []
             for name, data in uploads:
                 dest = attachments / name
@@ -244,6 +271,8 @@ def write_note(folder, entry, uploads, initial=False):
                 while dest.exists():
                     dest = attachments / f"{Path(name).stem} ({number}){Path(name).suffix}"
                     number += 1
+                attachment_type(dest.name, data[:12])
+                disk_guard.require(attachments, reserve + disk_guard.allocated(len(data)))
                 with dest.open("xb") as out:
                     added.append(dest)
                     out.write(data)
@@ -253,17 +282,17 @@ def write_note(folder, entry, uploads, initial=False):
                 intro = intro.rstrip() + "\n\n## 附件\n"
             intro = intro.rstrip() + "\n" + "\n".join(links) + "\n"
         body = intro.rstrip() + "\n\n## 我的摘录\n\n" + entry["note"] + "\n"
-        atomic_text(path, f"---\n{replace_properties(header, fields)}\n---\n{body}")
+        atomic_text(path, f"---\n{header}\n---\n{body}", reserve=reserve)
     except BaseException:
         for dest in added:
-            dest.unlink(missing_ok=True)
+            disk_guard.retry_busy(dest.unlink, missing_ok=True)
         raise
 
 
 class Library:
     def __init__(self, vault):
         self.vault = Path(vault).resolve()
-        self.vault.mkdir(parents=True, exist_ok=True)
+        disk_guard.mkdir(self.vault)
 
     def folder(self, identifier):
         if not re.fullmatch(ITEM_ID, identifier):
@@ -274,6 +303,7 @@ class Library:
         path = check_path(self.vault, self.vault / ".stars.json")
         return json.loads(path.read_text("utf-8")) if path.is_file() else {}
 
+    @disk_guard.writing
     def set_star(self, identifier, value):
         if type(value) is not bool:
             raise BadRequest("星标格式无效")
@@ -281,7 +311,8 @@ class Library:
             raise FileNotFoundError
         stars = self.stars()
         stars[identifier] = value
-        atomic_text(self.vault / ".stars.json", json.dumps(stars))
+        atomic_text(self.vault / ".stars.json", json.dumps(stars),
+                    reserve=disk_guard.index_reserve(self.vault))
 
     def install_samples(self):
         marker = self.vault / ".samples-imported"
@@ -293,12 +324,14 @@ class Library:
                 self.insert(sample, [])
         atomic_text(marker, "1\n")
 
+    @disk_guard.writing
     def insert(self, entry, files):
-        with tempfile.TemporaryDirectory(dir=self.vault, prefix=".pending-") as staging:
-            staged = Path(staging) / entry["id"]
+        disk_guard.require(self.vault, 2 * disk_guard.BLOCK)
+        with disk_guard.staging(self.vault) as staging:
+            staged = staging / entry["id"]
             staged.mkdir()
-            write_note(staged, entry, files, initial=True)
-            staged.rename(self.folder(entry["id"]))
+            write_note(staged, entry, files, initial=True, vault=self.vault)
+            disk_guard.retry_busy(staged.rename, self.folder(entry["id"]))
         return entry["id"]
 
     def create(self, payload):
@@ -318,6 +351,7 @@ class Library:
             raise Conflict("这条收藏已经更新，请重新打开查看最新版本。")
         return item
 
+    @disk_guard.writing
     def edit(self, identifier, payload):
         existing = self.check_revision(identifier, payload.get("revision"))
         entry, files = validated(payload, existing)

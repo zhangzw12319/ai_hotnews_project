@@ -3,11 +3,13 @@
 import json
 import re
 import sqlite3
-import threading
 import uuid
 from contextlib import contextmanager
 from datetime import date
 from pathlib import Path
+
+import disk_guard
+from library import check_path
 
 
 ENTRY_ID = re.compile(r"(?:[a-f0-9]{32}|demo-[a-zA-Z0-9_.-]+)\Z")
@@ -56,32 +58,65 @@ def _card(row):
 class Catalog:
     def __init__(self, vault, read_entry):
         self.vault = Path(vault).resolve()
-        self.vault.mkdir(parents=True, exist_ok=True)
-        self.path = self.vault / ".index.sqlite3"
+        disk_guard.mkdir(self.vault)
+        self.path = self.vault / disk_guard.INDEX
         self.read_entry = read_entry
-        self._writers = threading.Lock()
         try:
             self._initialize()
+        except disk_guard.InsufficientSpace as error:
+            # An existing index can still serve searches without initialization.
+            try:
+                self.revision()
+            except sqlite3.DatabaseError:
+                raise error from None
         except sqlite3.DatabaseError as error:
             if getattr(error, "sqlite_errorcode", None) not in (sqlite3.SQLITE_CORRUPT, sqlite3.SQLITE_NOTADB):
                 raise
             # Keep the broken cache for inspection and let the next sync refill the new one.
-            self.path.rename(self.vault / f".index-damaged-{uuid.uuid4().hex}.sqlite3")
-            self._initialize()
+            with disk_guard.WRITES:
+                disk_guard.require(self.vault, disk_guard.BLOCK)
+                self.path.rename(self.vault / f".index-damaged-{uuid.uuid4().hex}.sqlite3")
+                self._initialize()
 
     @contextmanager
-    def _connection(self):
-        db = sqlite3.connect(self.path, timeout=30)
+    def _connection(self, write=False):
+        # SQLite creates sidecars beside the database. Keep them on the same
+        # checked volume even if a local file manager added a junction/link.
+        for suffix in ("", "-journal", "-wal", "-shm"):
+            check_path(self.vault, self.vault / (disk_guard.INDEX + suffix))
+        if write:
+            extra = disk_guard.require(self.vault, disk_guard.journal(self.vault))
+        db = sqlite3.connect(self.path if write else self.path.as_uri() + "?mode=ro",
+                             uri=not write, timeout=30)
         try:
             db.row_factory = sqlite3.Row
             db.execute("PRAGMA foreign_keys=ON")
+            db.execute("PRAGMA temp_store=MEMORY")
+            if write:
+                # Budget one rollback record per original page. Avoid spilling
+                # dirty pages or sort files to the Windows system volume.
+                db.execute("PRAGMA cache_spill=OFF")
+                page = db.execute("PRAGMA page_size").fetchone()[0]
+                before = db.execute("PRAGMA page_count").fetchone()[0]
+                limit = before + extra // page
+                if not limit:
+                    raise disk_guard.InsufficientSpace()
+                db.execute(f"PRAGMA max_page_count={min(limit, 4294967294)}")
             with db:
                 yield db
+                if write:
+                    count = db.execute("PRAGMA page_count").fetchone()[0]
+                    disk_guard.require(self.vault, max(0, count - before) * page)
+        except sqlite3.DatabaseError as error:
+            if getattr(error, "sqlite_errorcode", None) == sqlite3.SQLITE_FULL:
+                raise disk_guard.InsufficientSpace() from None
+            raise
         finally:
             db.close()
 
+    @disk_guard.writing
     def _initialize(self):
-        with self._connection() as db:
+        with self._connection(write=True) as db:
             db.execute("BEGIN IMMEDIATE")
             legacy = any(row["name"] == "deleted_at" for row in db.execute("PRAGMA table_info(entry)"))
             if legacy:
@@ -107,7 +142,7 @@ class Catalog:
 
     def _stars(self):
         try:
-            return json.loads((self.vault / ".stars.json").read_text("utf-8"))
+            return json.loads(check_path(self.vault, self.vault / ".stars.json").read_text("utf-8"))
         except FileNotFoundError:
             return {}
 
@@ -149,8 +184,9 @@ class Catalog:
         db.executemany("INSERT INTO tag(entry_id, name) VALUES (?, ?)", [(identifier, tag) for tag in tags])
         return True
 
+    @disk_guard.writing
     def _sync(self, rebuild):
-        with self._writers, self._connection() as db:
+        with self._connection(write=True) as db:
             db.execute("BEGIN IMMEDIATE")
             if rebuild:
                 db.execute("DELETE FROM entry")
@@ -174,11 +210,12 @@ class Catalog:
     def rebuild(self):
         self._sync(True)
 
+    @disk_guard.writing
     def update(self, identifier):
         """Reflect one completed file mutation; delete the cached row when the original is gone."""
         if not ENTRY_ID.fullmatch(identifier):
             raise ValueError("无效的条目编号")
-        with self._writers, self._connection() as db:
+        with self._connection(write=True) as db:
             db.execute("BEGIN IMMEDIATE")
             prior = db.execute("SELECT signature, default_star, starred FROM entry WHERE id=?",
                                (identifier,)).fetchone()

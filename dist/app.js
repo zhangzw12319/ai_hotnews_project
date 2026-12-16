@@ -15,6 +15,8 @@ const paths = {
 };
 paths.archive = '<rect x="3" y="4" width="18" height="5" rx="1"/><path d="M5 9v11h14V9M10 13h4"/>';
 paths.journal = '<path d="M6 3h12a1 1 0 0 1 1 1v16H7a2 2 0 0 1-2-2V5a2 2 0 0 1 1-2zM5 17h14M9 7h6m-6 4h4"/>';
+paths.lock = '<rect x="5" y="10" width="14" height="11" rx="2"/><path d="M8 10V7a4 4 0 0 1 8 0v3M12 14v3"/>';
+paths.logout = '<path d="M11 4H4v16h7M10 12h11M16 7l5 5-5 5"/>';
 const $ = s=>document.querySelector(s);
 const esc = value=>String(value??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const icon = name=>`<svg viewBox="0 0 24 24" aria-hidden="true" class="ic">${paths[name]||''}</svg>`;
@@ -31,7 +33,6 @@ const primaryTypes = ['文章','视频','论文','项目','朋友圈分享','X�
 const suggestedSources = ['小红书','微信公众号','知乎','知识星球','项目网页','公司博客','个人博客','微信朋友圈','X','arXiv','GitHub','哔哩哔哩'];
 let sourceFilter = '';
 const timeline = new TimelineArchive();
-const isLocal = ['localhost', '127.0.0.1', '[::1]'].includes(location.hostname);
 let stats = {total:0, topics:[], types:[], featured:[]};
 let listing = {items:[], total:0, page:1, pageSize:30};
 let view = 'overview', topic = '', kind = '', query = '', page = 1;
@@ -49,6 +50,22 @@ function safeLink(value) {
     return ['http:', 'https:'].includes(url.protocol) ? url.href : '';
   } catch { return ''; }
 }
+// Only use the current item's own attachment, with one encoded filename segment.
+function attachmentPath(id, url, allowPdf) {
+  if (!/^(?:[0-9a-f]{32}|demo-[a-z0-9]+(?:-[a-z0-9]+)*)$/.test(id)) return '';
+  const prefix = '/attachments/' + id + '/';
+  if (typeof url !== 'string' || !url.startsWith(prefix) || /[?#]/.test(url)) return '';
+  try {
+    const name = decodeURIComponent(url.slice(prefix.length));
+    if (/[\\/:\x00-\x1f]/.test(name)) return '';
+    if (!/\.(?:png|jpe?g|gif|webp)$/i.test(name) && !(allowPdf && /\.pdf$/i.test(name))) return '';
+    return prefix + encodeURIComponent(name);
+  } catch { return ''; }
+}
+function coverPath(item) {
+  return /^\/art\/feature-(?:network|stack|torus)\.png$/.test(item.cover)
+    ? item.cover : attachmentPath(item.id, item.cover, false);
+}
 function dateLabel(value, options = {}) {
   const date = new Date(value);
   return Number.isNaN(date.getTime()) ? '' : date.toLocaleDateString('zh-CN', options);
@@ -59,28 +76,33 @@ function toast(message) {
   clearTimeout(toastTimer);
   toastTimer = setTimeout(() => { $('#toast').hidden = true; }, 3200);
 }
-function setConnection(online) {
-  $('#connection').textContent = online ? '本机已连接' : '本机服务未连接';
-  $('#connection').classList.toggle('connected', online);
-}
-async function request(path, method = 'GET', body) {
-  const options = {method, cache:'no-store'};
-  if (body !== undefined) {
-    options.headers = {'Content-Type':'application/json'};
-    options.body = JSON.stringify(body);
+let resumeEditor = false, checking = false;
+const access = createAccess(() => {
+  refresh();
+  if (resumeEditor && access.canEdit) editor.showModal();
+  if (!access.canEdit) form.reset();
+  resumeEditor = false;
+}, () => {
+  loadingSequence++;
+  detailSequence++;
+  clearTimeout(searchTimer);
+  resumeEditor = editor.open;
+  for (const dialog of document.querySelectorAll('dialog[open]')) dialog.close();
+  detail.replaceChildren();
+  $('#main').replaceChildren();
+}, () => {
+  if (!access.canEdit) {
+    if (editor.open) {
+      editor.close();
+      toast('当前账号只读，本次修改未保存。');
+    }
+    form.reset();
   }
-  let res;
-  try { res = await fetch(path, options); }
-  catch { setConnection(false); throw Error('无法连接本机服务，请检查电脑是否在线。'); }
-  const data = await res.json().catch(() => ({}));
-  if (!res.ok) {
-    const error = Error(data.error || `请求失败（${res.status}）`);
-    error.status = res.status;
-    throw error;
-  }
-  setConnection(true);
-  return data;
-}
+  if (detail.open && opened) renderDetail(opened);
+  else detail.replaceChildren();
+  render();
+});
+const { request } = access;
 function filterParams() {
   const params = new URLSearchParams();
   params.set('scope', view === 'stars' && !query ? 'stars' : 'active');
@@ -98,6 +120,7 @@ function listURL() {
   return '/api/items?' + params;
 }
 async function refresh(includeStats = true) {
+  if (!access.mode) return;
   const seq = ++loadingSequence;
   try {
     const needsList = !['backups','releases'].includes(view) && !isTopics();
@@ -106,7 +129,7 @@ async function refresh(includeStats = true) {
     const [nextStats, nextList, nextBackups, nextArchive] = await Promise.all([
       includeStats ? request('/api/stats') : null,
       needsList ? request(listURL()) : null,
-      view === 'backups' && isLocal ? request('/api/backups') : null,
+      view === 'backups' && access.mode === 'local' ? request('/api/backups') : null,
       needsArchive ? request(archiveURL) : null,
     ]);
     if (seq !== loadingSequence) return;
@@ -118,7 +141,7 @@ async function refresh(includeStats = true) {
       listing = nextList;
       const last = Math.max(1, Math.ceil(nextList.total / nextList.pageSize));
       if (page > last) { page = last; return refresh(false); }
-      page = nextList.page;
+      page = Number(nextList.page);
     }
   } catch (error) {
     if (seq !== loadingSequence) return;
@@ -141,14 +164,17 @@ function go(nextView, nextTopic = '') {
   return refresh();
 }
 async function checkVersion() {
-  if (view === 'releases') return;
-  if (document.hidden || editor.open || detail.open || backupBusy) return;
+  if (document.hidden || !access.mode || checking || backupBusy) return;
+  checking = true;
   try {
     const version = await request('/api/version');
+    if (document.querySelector('dialog[open]') || view === 'releases') return;
     if (version.revision !== stats.revision || pageError) await refresh();
-  } catch { /* The visible connection indicator updates inside request. */ }
+  } catch { /* The connection indicator or sign-in screen is updated by request. */ }
+  finally { checking = false; }
 }
 function starButton(item) {
+  if (!access.canEdit) return item.starred ? `<span class="read-star starred" role="img" aria-label="已标星">${icon('star')}</span>` : '';
   const action = item.starred ? '取消标星' : '标星';
   return `<button type="button" class="icon-btn ${item.starred?'starred':''}" aria-label="${action}：${esc(item.title)}" aria-pressed="${Boolean(item.starred)}" data-star="${esc(item.id)}" data-next="${item.starred?'0':'1'}">${icon('star')}</button>`;
 }
@@ -198,7 +224,7 @@ function pager() {
 }
 function overview() {
   const topics = stats.topics.slice(0,5);
-  const featured = stats.featured.filter(i=>i.cover);
+  const featured = stats.featured.map(item => ({...item, cover:coverPath(item)})).filter(i=>i.cover);
   const features = featured.length ? `<div class="section-heading"><div class="section-title">${icon('sparkle')}<h2>精选阅读</h2></div></div><section class="features" aria-label="精选阅读">${featured.map(card).join('')}</section>` : '';
   return features + `<div class="columns"><section class="feed-panel"><div class="section-heading"><div class="section-title">${icon('lines')}<h2>最近收藏</h2></div>
     <button class="link-btn" data-nav="timeline">查看全部 ${icon('chev')}</button></div>${filters()}${feed(listing.items)}</section>
@@ -208,7 +234,7 @@ function sizeLabel(bytes) {
   return bytes >= 1024*1024 ? `${(bytes/1024/1024).toFixed(1)} MB` : `${Math.ceil(bytes/1024)} KB`;
 }
 function backupPage() {
-  if (!isLocal) return `<p class="form-help">请在运行网站的电脑上打开 <code>http://127.0.0.1:${esc(location.port || '80')}</code>，管理备份与恢复。</p>`;
+  if (access.mode !== 'local') return '<p class="form-help">请在运行拾闻的电脑上管理备份与恢复。</p>';
   const disabled = backupBusy ? 'disabled' : '';
   return `<div class="maintenance"><section><h2>资料备份</h2><p>将收藏和附件保存为本机 ZIP 文件。恢复副本会写入一个新目录。</p>
     <button class="primary" data-maint="create" ${disabled}>创建备份</button></section>
@@ -253,40 +279,48 @@ function render() {
     const topicsLink = topic && !query ? '<div class="result-top"><button class="secondary" data-nav="topics">全部主题</button></div>' : '';
     const results = feed(listing.items) + pager();
     body = topicsLink + filters() + (view === 'timeline'
-      ? timeline.render(results, listing.total, icon('calendar')) : results);
+      ? timeline.render(results, Number(listing.total), icon('calendar')) : results);
   }
   $('#main').innerHTML = `<div class="page-title"><div><h1>${esc(title)}</h1><div class="date-label">${icon('calendar')}${esc(date)}</div></div>
     ${view === 'backups' ? '' : `<div class="archive-count">共 <strong>${formatNumber(stats.total)}</strong> 条收藏</div>`}</div>` + body;
 }
-function attachmentLink(file) {
-  if (!/^\/attachments\/[^\\]/.test(file.url || '')) return esc(file.name);
-  return `<a href="${esc(file.url)}" target="_blank" rel="noopener">${icon('attach')} ${esc(file.name)}</a>`;
+function attachmentLink(id, file) {
+  const path = attachmentPath(id, file.url, true);
+  if (!path) return esc(file.name);
+  const pdf = /\.pdf$/i.test(path);
+  return `<a href="${esc(path)}" ${pdf ? 'download' : 'target="_blank" rel="noopener noreferrer"'}>${icon('attach')} ${pdf ? '下载 PDF · ' : ''}${esc(file.name)}</a>`;
 }
 async function showDetail(id) {
   const seq = ++detailSequence;
   const {item} = await request(pathFor(id));
   if (detailSequence !== seq) return;
   opened = item;
+  renderDetail(item);
+}
+function renderDetail(item) {
   const url = safeLink(item.url);
-  const files = (item.files || []).map(f=>`<p>${attachmentLink(f)}</p>`).join('');
-  const actions = `
-    <button class="secondary" data-edit>编辑收藏</button>
-    ${starButton(item)}${url?`<a class="secondary" href="${esc(url)}" target="_blank" rel="noopener noreferrer">打开原文</a>`:''}`;
+  const files = (item.files || []).map(f=>`<p>${attachmentLink(item.id,f)}</p>`).join('');
+  const edit = access.canEdit ? '<button class="secondary" data-edit>编辑收藏</button>' : '';
+  const actions = edit + starButton(item) + (url ? `<a class="secondary" href="${esc(url)}" target="_blank" rel="noopener noreferrer">打开原文</a>` : '');
   detail.innerHTML = `<div class="dialog-title"><h2>${esc(item.title)}</h2><button class="icon-btn" data-close aria-label="关闭">${icon('x')}</button></div>
     <div class="detail-body"><div class="source-line">${badge(item)}${esc(item.source)} · ${esc(item.type)} · ${esc((item.created||'').slice(0,10))}${item.id.startsWith('demo-')?' · 示例收藏':''}</div>
     <div class="tags">${(item.tags||[]).map(t=>`<span class="tag">${esc(t)}</span>`).join('')}</div>
     ${item.summary?`<h3>内容摘要</h3><p>${esc(item.summary)}</p>`:''}
     ${item.note?`<h3>摘录与备注</h3><p class="note">${esc(item.note)}</p>`:''}
     ${files?`<h3>原始附件</h3>${files}`:''}
-    <div class="dialog-actions detail-actions">${actions}</div><p id="detail-msg" role="status"></p></div>`;
+    ${actions ? `<div class="dialog-actions detail-actions">${actions}</div>` : ''}<p id="detail-msg" role="status"></p></div>`;
   if (!detail.open) detail.showModal();
 }
 function showEditor(item = null) {
+  if (!access.canEdit) return;
   editing = item;
   detailSequence++;
   if (detail.open) detail.close();
   form.reset();
-  $('#editor-title').textContent = item ? '编辑收藏' : '添加收藏';
+  const quick = !item && matchMedia('(max-width: 740px)').matches;
+  editor.classList.toggle('quick', quick);
+  setExtraFields(!quick);
+  $('#editor-title').textContent = item ? '编辑收藏' : quick ? '快速收藏' : '添加收藏';
   $('#editor-help').textContent = item ? '修改内容后保存。新增附件将与已有附件一并保留。' : '链接、文字或附件，填一项即可保存。';
   field('url').value = item?.url || '';
   field('title').value = item?.title || '';
@@ -305,7 +339,34 @@ function showEditor(item = null) {
   $('#existing-files').textContent = item?.files?.length ? '已保存附件 · ' + item.files.map(f=>f.name).join('、') : '';
   $('#save-entry').textContent = item ? '保存修改' : '保存收藏';
   editor.showModal();
+  if (quick) field('url').focus();
 }
+function setExtraFields(expanded) {
+  const toggle = $('#more-fields');
+  toggle.setAttribute('aria-expanded', String(expanded));
+  toggle.textContent = expanded ? '收起更多选项' : '补充标题、分类和标签';
+  editor.querySelectorAll('.extra-field').forEach(el => { el.hidden = !expanded; });
+}
+$('#more-fields').onclick = event => {
+  const expand = event.currentTarget.getAttribute('aria-expanded') !== 'true';
+  setExtraFields(expand);
+  if (expand) field('title').focus();
+};
+$('#paste-url').onclick = async () => {
+  const url = field('url'), error = $('#form-error');
+  error.textContent = '';
+  try {
+    const text = (await navigator.clipboard.readText()).trim();
+    if (!safeLink(text) || text.length > url.maxLength) {
+      error.textContent = '请复制一个完整的 HTTP 或 HTTPS 链接。';
+      return;
+    }
+    url.value = text;
+  } catch {
+    url.focus();
+    error.textContent = '请长按链接输入框，选择粘贴。';
+  }
+};
 async function maintain(action, name) {
   if (backupBusy) return;
   const path = action === 'rebuild' ? '/api/index/rebuild' : action === 'create' ? '/api/backups' : `/api/backups/${encodeURIComponent(name)}/${action}`;
@@ -351,7 +412,7 @@ async function clickButton(b) {
   if (b.dataset.item) return showDetail(b.dataset.item);
   if (b.hasAttribute('data-edit')) return showEditor(opened);
   if (b.dataset.maint) return maintain(b.dataset.maint, b.dataset.name);
-  if (b.dataset.star) {
+  if (b.dataset.star && access.canEdit) {
     b.disabled = true;
     try {
       await request(pathFor(b.dataset.star),'PATCH',{starred:b.dataset.next==='1'});
@@ -397,7 +458,7 @@ search.oninput = () => {
   searchTimer = setTimeout(()=>refresh(false),160);
 };
 document.addEventListener('keydown', e=>{
-  if (e.key==='/' && !editor.open && !detail.open && !/INPUT|TEXTAREA/.test(document.activeElement.tagName)) { e.preventDefault(); search.focus(); }
+  if (e.key==='/' && access.mode && !document.querySelector('dialog[open]') && !/INPUT|TEXTAREA/.test(document.activeElement.tagName)) { e.preventDefault(); search.focus(); }
 });
 fileInput.onchange = () => { $('#file-list').textContent = Array.from(fileInput.files,f=>f.name).join('、') || fileHint; };
 function readUpload(file) {
@@ -411,6 +472,7 @@ function readUpload(file) {
 form.onsubmit = async event=>{
   event.preventDefault();
   const err = $('#form-error'), save = $('#save-entry');
+  if (save.disabled || !access.canEdit) return;
   const item = editing;
   const files = Array.from(fileInput.files);
   const title = field('title').value.trim(), url = field('url').value.trim();
@@ -422,16 +484,23 @@ form.onsubmit = async event=>{
   if (files.length>8 || files.reduce((sum,f)=>sum+f.size,0)>16*1024*1024) { err.textContent='每次最多新增 8 个附件，合计 16 MB。'; return; }
   save.disabled = true; save.textContent = '保存中…';
   for (const close of editor.querySelectorAll('[data-close]')) close.disabled = true;
+  let submitted = false;
   try {
     const payload = {title,url,note,summary,tags,type:field('type').value,source:field('source').value.trim(),files:await Promise.all(files.map(readUpload))};
+    if (!access.canEdit) return;
     if (item) payload.revision = item.revision;
+    submitted = true;
     const result = await request(item ? pathFor(item.id) : '/api/items', item ? 'PUT' : 'POST', payload);
+    submitted = false;
     editor.close();
     toast(item ? '修改已保存' : '已保存到本地资料库');
     if (item) { await refresh(); await showDetail(result.item?.id || item.id); }
     else await go('timeline');
   } catch (error) {
-    err.textContent = error.status === 409 ? '该收藏已在其他位置修改。你填写的内容仍在这里。请先复制要保留的修改，再关闭并重新打开最新版本。' : error.message;
+    if (error.status === 507) err.textContent = error.message;
+    else if (submitted && (!error.status || error.status >= 500)) err.textContent = '保存结果暂时无法确认。请先核对收藏列表，避免重复保存。';
+    else if (error.status === 401) err.textContent = '请确认内容后重新保存。';
+    else err.textContent = error.status === 409 ? '该收藏已在其他位置修改。你填写的内容仍在这里。请先复制要保留的修改，再关闭并重新打开最新版本。' : error.message;
   } finally {
     save.disabled = false; save.textContent = item ? '保存修改' : '保存收藏';
     for (const close of editor.querySelectorAll('[data-close]')) close.disabled = false;
@@ -443,8 +512,11 @@ window.addEventListener('hashchange', () => {
   if (location.hash === '#releases') go('releases');
   else if (view === 'releases') go('overview');
 });
-refresh();
+access.start();
 window.addEventListener('focus', checkVersion);
+document.addEventListener('visibilitychange', checkVersion);
+window.addEventListener('online', checkVersion);
+window.addEventListener('offline', access.offline);
 setInterval(checkVersion, 6000);
 
 })();

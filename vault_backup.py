@@ -20,6 +20,8 @@ import uuid
 import zipfile
 from datetime import datetime
 from pathlib import Path
+
+import disk_guard
 from catalog import Catalog
 from library import read_entry
 
@@ -72,6 +74,7 @@ def _validate_paths(names):
                 files.add(key)
             else:
                 dirs.add(key)
+    return len(dirs)
 
 
 def _is_link(info):
@@ -100,10 +103,12 @@ def _collect(vault):
     return files
 
 
-def _copy_digest(source, target):
+def _copy_digest(source, target, limit):
     digest = hashlib.sha256()
     size = 0
     while block := source.read(BLOCK):
+        if size + len(block) > limit:
+            raise ValueError("文件大小已变化，请检查资料后重试")
         target.write(block)
         digest.update(block)
         size += len(block)
@@ -125,30 +130,37 @@ def list_backups(backup_dir):
     return sorted(result, key=lambda b: (b["created"], b["name"]), reverse=True)
 
 
+@disk_guard.writing
 def create_backup(vault, backup_dir):
     vault = Path(vault).resolve(strict=True)
     backup_dir = Path(backup_dir).resolve()
     if backup_dir.is_relative_to(vault):
         raise ValueError("备份目录应放在资料库外")
     snapshot = _collect(vault)
-    backup_dir.mkdir(parents=True, exist_ok=True)
+    # Never count on compression. Include deflate expansion, both filename
+    # records, ZIP64 headers, the JSON manifest and a staging directory.
+    cost = sum(info[0] + info[0] // 64 + 6 * len(name.encode()) + 1024
+               for name, info in snapshot.items())
+    disk_guard.require(backup_dir, disk_guard.allocated(cost + 1024) + disk_guard.BLOCK)
+    disk_guard.mkdir(backup_dir)
     now = datetime.now().astimezone()
     name = f"shiwen-{now:%Y%m%d-%H%M%S}-{uuid.uuid4().hex[:8]}.zip"
     path = backup_dir / name
-    with tempfile.TemporaryDirectory(prefix=".pending-backup-", dir=backup_dir) as work:
-        staging = Path(work) / "archive.zip"
+    with disk_guard.staging(backup_dir) as work:
+        staging = work / "archive.zip"
         records = {}
         with zipfile.ZipFile(staging, "w", compression=zipfile.ZIP_DEFLATED, compresslevel=1) as archive:
             for relative in sorted(snapshot):
                 with (vault / relative).open("rb") as src, archive.open("vault/" + relative, "w", force_zip64=True) as dst:
-                    records[relative] = _copy_digest(src, dst)
+                    records[relative] = _copy_digest(src, dst, snapshot[relative][0])
             manifest = {"format": "shiwen-vault-v1", "created": now.isoformat(), "files": records}
             archive.writestr("manifest.json", json.dumps(manifest, ensure_ascii=False).encode("utf-8"))
         if _collect(vault) != snapshot:
             raise ValueError("资料库在备份时发生变更，请重试")
         if path.exists():
             raise ValueError("备份名称已被占用，请重试")
-        staging.rename(path)
+        disk_guard.require(backup_dir)
+        disk_guard.retry_busy(staging.rename, path)
     return {**_backup_info(path), "files": len(records)}
 
 
@@ -180,9 +192,13 @@ def _extract_verified(path, target):
             records = manifest.get("files")
             if not isinstance(records, dict):
                 raise ValueError("文件校验清单无效")
-            _validate_paths(records)
+            directories = _validate_paths(records)
             if set(members) != {"manifest.json", *("vault/" + name for name in records)}:
                 raise ValueError("归档文件和校验清单不一致")
+            # Check extracted sizes, not compressed sizes. The rebuilt index
+            # additionally enforces its own growth limit in this same directory.
+            files = sum(disk_guard.allocated(members["vault/" + name].file_size) for name in records)
+            disk_guard.require(target, directories * disk_guard.BLOCK + files)
             for relative, record in records.items():
                 info = members["vault/" + relative]
                 if (not isinstance(record, dict) or type(record.get("size")) is not int
@@ -193,7 +209,7 @@ def _extract_verified(path, target):
                 dest = target.joinpath(*_parts(relative))
                 dest.parent.mkdir(parents=True, exist_ok=True)
                 with archive.open(info) as src, dest.open("xb") as dst:
-                    actual = _copy_digest(src, dst)
+                    actual = _copy_digest(src, dst, info.file_size)
                 if actual != record:
                     raise ValueError(f"文件校验失败：{relative}")
             return records
@@ -226,25 +242,29 @@ def _restore_check(path, staged):
     return report
 
 
+@disk_guard.writing
 def verify_backup(archive):
     path = Path(archive)
-    with tempfile.TemporaryDirectory(prefix="shiwen-verify-") as work:
+    disk_guard.require(path.parent, disk_guard.BLOCK)
+    with tempfile.TemporaryDirectory(prefix="shiwen-verify-", dir=path.parent) as work:
         return _restore_check(path, Path(work))
 
 
+@disk_guard.writing
 def restore_backup(archive, target):
     path = Path(archive)
     target = Path(target).absolute()
     if os.path.lexists(target):
         raise ValueError("恢复目录必须是一个尚不存在的新目录")
-    target.parent.mkdir(parents=True, exist_ok=True)
-    with tempfile.TemporaryDirectory(prefix=".pending-restore-", dir=target.parent) as work:
-        staged = Path(work) / "vault"
-        staged.mkdir()
+    disk_guard.mkdir(target.parent)
+    with disk_guard.staging(target.parent) as work:
+        staged = work / "vault"
+        disk_guard.mkdir(staged)
         report = _restore_check(path, staged)
         if os.path.lexists(target):
             raise ValueError("恢复目录已被占用")
-        staged.rename(target)
+        disk_guard.require(target.parent)
+        disk_guard.retry_busy(staged.rename, target)
     return {**report, "target": str(target)}
 
 
